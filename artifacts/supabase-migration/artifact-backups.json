@@ -1,0 +1,104 @@
+[
+  {
+    "source": "artifacts/backend/history-desktop.png",
+    "backup": "artifacts\\supabase-migration\\backend\\history-desktop.png",
+    "sha256": "ec7006e09458c2467f7647eac1d4f01a6c57fa2cb3a48610c764799b54d51cbb",
+    "bytes": 110506
+  },
+  {
+    "source": "artifacts/backend/ui-results.json",
+    "backup": "artifacts\\supabase-migration\\backend\\ui-results.json",
+    "sha256": "971c59536570a6eb8ecf729dd24bc83889f617e44e25957abb239a4b6858aa50",
+    "bytes": 11115
+  },
+  {
+    "source": "artifacts/focus-view/desktop-focused.png",
+    "backup": "artifacts\\supabase-migration\\focus-view\\desktop-focused.png",
+    "sha256": "f9e18b1a4a56d3b6851388a794dd97735c53876e3c2bf29ddffe9f273a51db6f",
+    "bytes": 743294
+  },
+  {
+    "source": "artifacts/focus-view/desktop-overview.png",
+    "backup": "artifacts\\supabase-migration\\focus-view\\desktop-overview.png",
+    "sha256": "847dbdc01848c8d4c7b442f45187db2d3a7d92c01ee5c7e75d797ad1bd777b80",
+    "bytes": 691145
+  },
+  {
+    "source": "artifacts/focus-view/mobile-focused.png",
+    "backup": "artifacts\\supabase-migration\\focus-view\\mobile-focused.png",
+    "sha256": "cc3a6af1892ac834333dd4b49cdcc8a3116878eb4b199de7dcbe19882988427c",
+    "bytes": 214483
+  },
+  {
+    "source": "artifacts/homepage-layout/regression/angle-0.png",
+    "backup": "artifacts\\supabase-migration\\homepage-layout\\regression\\angle-0.png",
+    "sha256": "44d260db3ef50ab6049bdd5aef2724e9ccb9fcd55eb502466e24541ad90a8ce2",
+    "bytes": 689383
+  },
+  {
+    "source": "artifacts/homepage-layout/regression/angle-180.png",
+    "backup": "artifacts\\supabase-migration\\homepage-layout\\regression\\angle-180.png",
+    "sha256": "21014b54d39afd1d51c6700ecb7c7a4f7a4355039e5d248d0eed362c3e3cd33c",
+    "bytes": 685265
+  },
+  {
+    "source": "artifacts/homepage-layout/regression/angle-270.png",
+    "backup": "artifacts\\supabase-migration\\homepage-layout\\regression\\angle-270.png",
+    "sha256": "38b155f8ba160209dfd076b03d934202f6b7abb08c6dd6541a56ace8ba48fe27",
+    "bytes": 686428
+  },
+  {
+    "source": "artifacts/homepage-layout/regression/angle-90.png",
+    "backup": "artifacts\\supabase-migration\\homepage-layout\\regression\\angle-90.png",
+    "sha256": "3c6a55b4d915becdab5b9ef3795670aaa6b6f6e561a7f0059ffc157f306af78a",
+    "bytes": 692740
+  },
+  {
+    "source": "artifacts/homepage-layout/regression/explored-1920.png",
+    "backup": "artifacts\\supabase-migration\\homepage-layout\\regression\\explored-1920.png",
+    "sha256": "a7f0254a016d07678a22461b936d4a1bd7468f172561f59febe918fe0c46372e",
+    "bytes": 1111221
+  },
+  {
+    "source": "artifacts/homepage-layout/regression/explored-320.png",
+    "backup": "artifacts\\supabase-migration\\homepage-layout\\regression\\explored-320.png",
+    "sha256": "1dd27afa9c64817e5dc52e87fd843c8423fac7bb22daf57193d23d85eaa0c0cc",
+    "bytes": 167696
+  },
+  {
+    "source": "artifacts/homepage-layout/regression/explored-390.png",
+    "backup": "artifacts\\supabase-migration\\homepage-layout\\regression\\explored-390.png",
+    "sha256": "00c3764fdd3ef127951ab157e2cb9af3ce9999b6979037d6ab99d3ef97f88dd8",
+    "bytes": 221084
+  },
+  {
+    "source": "artifacts/homepage-layout/regression/performance.json",
+    "backup": "artifacts\\supabase-migration\\homepage-layout\\regression\\performance.json",
+    "sha256": "f8faa0cd23cc53049a8b5a3c335b53a2c1373bb100eb1e3892f52cc0065b9b1b",
+    "bytes": 536
+  },
+  {
+    "source": "artifacts/homepage-layout/regression/viewport-1920.png",
+    "backup": "artifacts\\supabase-migration\\homepage-layout\\regression\\viewport-1920.png",
+    "sha256": "663fa60d0bfe3e7943634f7679e2364eb9ca708bc69de432d8ac72270283a45b",
+    "bytes": 1041551
+  },
+  {
+    "source": "artifacts/homepage-layout/regression/viewport-320.png",
+    "backup": "artifacts\\supabase-migration\\homepage-layout\\regression\\viewport-320.png",
+    "sha256": "a460d5f2b625a318e39607197d30128b5c1fff3e48b69e2230d6bc63da0633b8",
+    "bytes": 178330
+  },
+  {
+    "source": "artifacts/homepage-layout/regression/viewport-390.png",
+    "backup": "artifacts\\supabase-migration\\homepage-layout\\regression\\viewport-390.png",
+    "sha256": "beb89277c98a7d53fd459653ec1ce563105e0f2246d776e2264faf27e867bf39",
+    "bytes": 234991
+  },
+  {
+    "source": "artifacts/backend/draw-mobile.png",
+    "backup": "artifacts\\supabase-migration\\backend\\draw-mobile.png",
+    "sha256": "a0016d755b12734bf2b5fdf39d17a67cffb469313a15cd5024b3e13456ab6daa",
+    "bytes": 132587
+  }
+]

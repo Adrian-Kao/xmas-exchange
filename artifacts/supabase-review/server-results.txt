@@ -1,0 +1,63 @@
+
+> gift-exchange-snow-globe@1.0.0 test:server
+> node scripts/test-supabase.mjs server
+
+Starting isolated Supabase test stack (API 56321 / DB 56322)…
+Running server tests with a fresh database (run bde3d548-c72e-4a7b-96b4-aba1b998db8a).
+▶ 身分與房間
+  ✔ 建立、重送同一請求不會重複建立、邀請碼加入 (542.6126ms)
+Room connection was closed unexpectedly (4002): 
+  ✔ 不是成員不能連進房間，也不能透過自己的房間操作別人的房間 (918.2582ms)
+  ✔ 即時推送：有人準備好時，其他人立即收到新狀態；只有房主看得到邀請碼 (718.1273ms)
+[Colyseus reconnection]: ❌ Room has not been up for long enough for automatic reconnection. (min uptime: 5000ms)
+  ✔ 房主移除成員後，對方不能再加入或連線 (571.8705ms)
+✔ 身分與房間 (5016.2184ms)
+Room connection was closed unexpectedly (4002): 
+▶ 注音猜謎
+  ✔ 注音開頭、提示必填、送禮者只看到線索，揭曉後收禮者確認 (1795.4948ms)
+✔ 注音猜謎 (1796.5845ms)
+▶ 其他玩法
+  ✔ 天堂地獄：鎖定即分配、各自抽籤、重抽結果不變、揭曉 (960.2364ms)
+  ✔ 匿名願望池：商品圖片、權限、猜商品、自動判定對錯 (1352.5801ms)
+  ✔ 你畫我猜：筆畫草稿、提交畫作 PNG、只有負責的送禮者看得到 (1897.6591ms)
+  ✔ 小天使：不收集偏好時鎖定後直接配對；Emoji 與關鍵字驗證 (1253.0809ms)
+✔ 其他玩法 (5464.8894ms)
+✔ legacy import validates offline, commits every table, restores identity/files, and repeats without overwriting live progress (1657.3507ms)
+✔ missing legacy media aborts before any destination writes (430.5464ms)
+✔ changed source cannot overwrite an imported room or its existing token hash (1422.4342ms)
+✔ SQL import constraint failure rolls back identities and all rooms, not just the last row (141.8949ms)
+✔ legacy metadata cannot grant another valid room member access to the owner private image (438.2123ms)
+✔ test guard refuses remote or development database targets before connecting (2533.501ms)
+✔ test guard refuses missing harness identity or a different database generation (892.6357ms)
+✔ test guard verifies that HTTP API and PostgreSQL refer to the same test run (518.3224ms)
+✔ the runner holds a host-wide lock shared by all checkouts (2.362ms)
+✔ a crashed runner lock is never silently stolen while child servers may still be alive (6.3271ms)
+✔ invalid suite arguments are rejected before touching the stack or its active lock (479.5801ms)
+✔ CLI target validation refuses hidden dotenv overrides and a different project before reset (16.3564ms)
+✔ parallel create requests across two servers produce exactly one room and ledger entry (4247.9539ms)
+✔ last available slot accepts one concurrent join without lost membership rows (342.6092ms)
+✔ private drafts have CAS protection even when the public room revision does not change (613.6307ms)
+✔ a failure after aggregate UPDATE rolls back memberships, strokes and lock version together (225.3453ms)
+✔ failed request ledger INSERT leaves no orphan aggregate or membership (161.3963ms)
+✔ cross-process changes reach a connected Colyseus client without exposing raw aggregates (1056.7209ms)
+✔ simultaneous draws and reveal preserve the original backend allocation (894.267ms)
+✔ stale image uploads compensate safely; committed images survive ambiguous response cleanup (1933.7698ms)
+✔ anon and authenticated cannot read secrets, execute backend helpers or download private objects (147.0093ms)
+✔ identity, membership and private draft restore after a Node process restart (4675.3022ms)
+✔ gift labels cannot be derived from the public sorted roster (1788.6998ms)
+✔ anonymous pool uses a public field allowlist even for imported legacy metadata (1.7618ms)
+✔ revisioned image uploads reject omitted revision and leave no media rows (771.2ms)
+[media] Error: simulated lost upload acknowledgement
+    at store.uploadMedia (file:///C:/GitHub/xmas-codex/server/tests/review.test.ts:80:90)
+    at file:///C:/GitHub/xmas-codex/server/http.ts:108:19
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+✔ an upload with a lost acknowledgement keeps a cleanup record for a late Storage write (583.9906ms)
+✔ room pagination reaches beyond the Data API row cap in one consistent snapshot (254.2782ms)
+ℹ tests 36
+ℹ suites 3
+ℹ pass 36
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 44347.3301

@@ -1,0 +1,201 @@
+/* The room toys use the same spruce, brass and cranberry finishes as the village. */
+.backend-shell {
+  --pine:#21483b; --brass:#c7a161; --ink:#233e32; --paper:#fffcf3;
+  background:radial-gradient(ellipse at 55% 5%,#f7f6ee 0,transparent 55%),#e8edeb;
+}
+.be-header .brand { background:transparent; padding:0; }
+.toy-cap,.stage-overline { display:flex;align-items:center;justify-content:space-between;gap:12px;color:#896a38;font-size:.77rem;font-weight:650;letter-spacing:.13em; }
+.backend-shell p.toy-cap { margin:0 0 5px; }
+.toy-photo { display:block;width:100%;height:100%;object-fit:contain;pointer-events:none; }
+.toy-scenery { position:relative;isolation:isolate;display:grid;place-items:center;overflow:hidden;min-width:0; }
+.night {
+  color:#fff7dc;background-color:#214238;
+  background-image:radial-gradient(ellipse at 48% 60%,#678066 0%,#405f4a 40%,#254c3c 68%,#173c32 100%);
+}
+.night::before { content:"";position:absolute;z-index:-1;inset:0;pointer-events:none;opacity:.6;
+  background-image:radial-gradient(circle,#ffdfa5 0 1px,transparent 1.6px),radial-gradient(circle,#fff8d7 0 1px,transparent 2px);
+  background-position:13px 20px,62px 54px;background-size:89px 83px,131px 113px; }
+.night::after { content:"";position:absolute;pointer-events:none;z-index:-1;inset:12px;
+  border:1px solid #e5c68345;border-radius:inherit; }
+/* Choosing a workshop and sharing an invitation. */
+.wizard-title,.wizard-footer,.chosen-workshop,.tree-foot { display:flex;align-items:center;justify-content:space-between;gap:16px; }
+.wizard-title { align-items:end;margin-bottom:23px; }
+.wizard-title h1,.chosen-workshop h2 { margin:0; }
+.wizard-steps { display:flex;gap:8px;align-items:center;list-style:none;padding:0;margin:0 0 4px;font-size:.8rem;color:#68796c; }
+.wizard-steps li+li::before { content:'›';color:#9b927a;margin-right:8px; }
+.wizard-steps [aria-current] { color:#815826;font-weight:700; }
+.workshop-preview,.toy-room { display:grid;grid-template-columns:1.12fr 1fr;overflow:hidden;border:1px solid #d8ceaf;border-radius:17px;background:#f7efd9; }
+.workshop-preview .toy-scenery { min-height:300px; }
+.workshop-caption,.toy-script { display:flex;flex-direction:column;align-items:start;justify-content:center;padding:clamp(20px,3.4vw,44px);min-width:0; }
+.backend-shell .workshop-caption h2,.backend-shell .toy-script h2 { font-size:clamp(1.65rem,3.4vw,2.65rem);margin:6px 0;line-height:1.35; }
+.workshop-caption p,.toy-script p { margin:4px 0; }
+.workshop-rule { font-size:.87rem;color:#64725e; }
+
+.photo-stand { z-index:1;width:min(70%,255px);height:235px;animation:toy-arrive .38s ease-out; }
+.studio-plinth { position:absolute;width:64%;height:15%;bottom:11%;border-radius:50%;background:linear-gradient(#c5b381,#b99662 65%,#8f693e 68%,#bd9b60 80%);box-shadow:0 15px 20px #112d2655; }
+
+.workshop-wizard .workshop-options { margin:20px 0 0; }
+.workshop-options legend { font-weight:700;font-size:.93rem;margin-bottom:10px; }
+.workshop-shelf { display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px; }
+.backend-shell .workshop-option { position:relative;display:flex;align-items:center;justify-content:end;gap:0;margin:0;min-width:0;border:1px solid #d8d9ca;border-radius:12px;background:#f8f5e9;cursor:pointer;padding:5px 3px 10px;font-size:clamp(.67rem,1.05vw,.88rem); }
+.workshop-option input { position:absolute;opacity:0;pointer-events:none; }
+.workshop-option:focus-within { outline:3px solid #ab7a41;outline-offset:1px; }
+.backend-shell .workshop-option.selected { background:#e6edde;border-color:#53745a;box-shadow:inset 0 0 0 1px #53745a; }
+.workshop-option .toy-photo { width:100%;height:clamp(49px,6vw,74px); }
+.workshop-check { position:absolute;right:4px;top:4px;border-radius:50%;background:#315b43;color:white;padding:2px;box-sizing:content-box; }
+.wizard-footer { justify-content:end;margin-top:12px; }
+.chosen-workshop { justify-content:start; }
+.chosen-workshop { background:#ecf0e4;border-radius:12px;padding:5px 16px 5px 8px; }
+.chosen-workshop .toy-photo { width:65px;height:65px; }
+.chosen-workshop .text-button { margin-left:auto; }
+.schedule-details { padding:12px 16px;border-block:1px solid #dedecf; }
+.village-lobby { margin-top:18px; }
+.village-lobby.with-invite { display:grid;grid-template-columns:minmax(0,1.6fr) minmax(205px,.8fr);gap:18px; }
+.lobby-tree { overflow:hidden;border-radius:16px;min-width:0;background:#244737;align-self:stretch;display:flex;flex-direction:column; }
+
+.tree-scene { flex:1;min-height:335px;cursor:grab;touch-action:pan-y;user-select:none; }
+.tree-scene:active { cursor:grabbing; }
+.tree-scene:focus-visible { outline:2px solid #efd797;outline-offset:-6px; }
+.tree-scene canvas,.tree-members,.tree-cords { position:absolute;inset:0;width:100%;height:100%;padding:0;margin:0;pointer-events:none; }
+.tree-scene canvas { background:radial-gradient(ellipse 24% 4% at 50% 91%,#152f2699,transparent); }
+.tree-scene[data-fallback] canvas { background:url('/room-toys/tree.webp') center/contain no-repeat; }
+.tree-members { list-style:none; }
+.ornament { position:absolute;top:0;left:0;max-width:31%;padding:6px 10px;display:flex;align-items:center;gap:7px;
+  border:1px solid #d7ccac70;border-radius:12px;background:linear-gradient(#fffdf4,#f3eedc);color:#364c3c;box-shadow:0 4px 10px #112d2945; }
+.tree-cords { fill:none;stroke:#f5dba1;stroke-width:1.15;opacity:.85; }
+.ornament { transform-origin:top center; }
+.ornament-dot,.tree-foot i { display:block;flex:none;width:12px;height:12px;border-radius:50%;background:#edc562;box-shadow:0 0 9px 2px #ffd86ca8; }
+.ornament-copy { min-width:0;display:grid;line-height:1.42; }
+.ornament strong { display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.9rem; }
+.ornament small { font-size:.68rem; }
+.tree-foot { padding:12px 16px;color:#f5e4b9;font-size:.8rem; }
+.tree-foot span { display:flex;align-items:center;gap:8px; }
+.guest-list { margin-top:14px; }
+.guest-list summary,.schedule-details summary { cursor:pointer;color:#5e725d; }
+
+.invite-card { display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:22px 14px;color:#775a39;background:repeating-linear-gradient(135deg,#b86b5a 0 8px,#f7f1d9 8px 16px,#547462 16px 24px,#f7f1d9 24px 32px) top/100% 5px no-repeat,#f8efd9;border:1px solid #dbcaa3;border-radius:14px; }
+.invite-card h2 { margin:6px 0 0; }.invite-card p { margin:4px 0 10px;font-size:.86rem; }.invite-card small { margin-top:6px; }
+.invite-qr { display:block;background:white;border-radius:5px; }
+.invite-card .be-code { font:700 1.4rem/1.6 ui-monospace,monospace;color:#284636;letter-spacing:.13em; }
+.invite-card .button { margin:8px 0 0;min-height:40px;padding:8px 14px; }
+
+/* Brass crank, glass hopper and two-piece enamel capsules. */
+.gacha-room .toy-scenery { min-height:330px; }
+.toy-script>.toy-cap { width:100%; }
+.gacha-toy { position:relative;width:194px;height:248px;isolation:isolate; }
+.gacha-case { position:absolute;inset:0 19px 0 6px;transform-origin:50% 96%; }
+.gacha-case[data-bump=true] { animation:toy-rock .31s ease-out; }
+.gacha-shadow { position:absolute;bottom:-3px;left:-4%;width:108%;height:18px;border-radius:50%;background:#0f231e75;filter:blur(5px); }
+.gacha-finial { position:absolute;top:0;left:47%;width:12%;height:8%;border-radius:50%;background:radial-gradient(at 32% 23%,#fff5b6,#c59945 48%,#72512b); }
+.gacha-crown { position:absolute;z-index:2;top:5%;left:3%;right:3%;height:12%;display:grid;place-items:center;color:#f8d993;border-radius:50% 50% 13% 13%/85% 85% 14% 14%;
+  background:linear-gradient(90deg,#772c36,#c66560 24%,#a54445 64%,#77313a);border-bottom:4px solid #d6b776;box-shadow:inset 1px 2px 2px #f3c6a4; }
+.gacha-glass { position:absolute;top:13%;left:2%;right:2%;height:48%;border:3px solid #dbeddbb5;border-radius:25% 25% 22% 22%/25% 25% 36% 36%;overflow:hidden;
+  background:linear-gradient(110deg,#dcebdd9c,#a3c4b43b 33%,#385a5044 75%,#dce5cd80);box-shadow:inset -8px -5px 9px #153a344b,inset 4px 3px 8px #fbffec75; }
+.gacha-glass::after { content:'';position:absolute;inset:3% 4%;z-index:1;pointer-events:none;border-radius:inherit;background:linear-gradient(112deg,transparent 6%,#ffffed94 8%,#fffde740 14%,transparent 16% 21%,#fffde772 22%,transparent 24% 70%,#fffbdc2b 78%,transparent 85%); }
+.gacha-balls { position:absolute;inset:14% 0 0; }.gacha-case[data-bump=true] .gacha-balls { animation:toy-roll .3s ease-out; }
+.toy-ball { --ball:#cda34e;display:block;position:absolute;width:25%;aspect-ratio:1;border-radius:50%;overflow:hidden;background:radial-gradient(at 25% 17%,#fff8dd 0 4%,transparent 25%),linear-gradient(175deg,#ebe2c8 0%,#fff5d9 42%,#765f43 45%,var(--ball) 49%);box-shadow:inset -4px -6px 6px #3c291b4f,inset 1px 2px 2px #fff9de,1px 3px 4px #23372c66; }
+.ball-1 { --ball:#bf504d; }.ball-2 { --ball:#629078; }
+.gacha-base { position:absolute;z-index:2;inset:56% 4% 3%;border-radius:12% 12% 15% 15%/12% 12% 10% 10%;
+  background:linear-gradient(92deg,#632c31,#96393c 9%,#c76158 30%,#a44140 65%,#713036 96%);box-shadow:inset 2px 1px 3px #f1a68b,inset -3px -3px 3px #572e34; }
+.gacha-collar,.gacha-foot { position:absolute;background:linear-gradient(90deg,#846438,#c6a163 12%,#f3dda0 36%,#b69155 75%,#795c39);border-radius:6px;box-shadow:inset 0 2px 1px #ffe5ab9c,0 3px 2px #392c2e60; }
+.gacha-collar { top:0;left:-3%;right:-3%;height:10%; }.gacha-foot { bottom:0;left:0;right:0;height:6%;z-index:3; }
+.gacha-badge { display:flex;align-items:center;justify-content:center;gap:4px;position:absolute;top:15%;left:27%;right:27%;height:30%;border-radius:18px;background:linear-gradient(#f7df9a,#c6a055);box-shadow:inset 0 0 0 2px #ab864a,0 2px 3px #60292d;color:#765033; }
+.gacha-hatch { position:absolute;left:23%;right:23%;bottom:11%;height:37%;border-radius:20px 20px 8px 8px;border:4px solid #c39f64;
+  background:linear-gradient(#1b2b25,#423332 85%,#73564a);box-shadow:0 2px 2px #f3ab84,inset 0 -4px 0 #674a3a; }
+.gacha-hatch .dispensed { width:32px;bottom:0;left:28%;animation:capsule-drop .52s ease-out; }
+.gacha-screw { position:absolute;bottom:13%;width:5px;height:5px;border-radius:50%;background:#e3c383; }.screw-left{left:9%}.screw-right{right:9%}
+.gacha-lever { position:absolute;right:-3%;top:53%;width:44px;height:70px;pointer-events:none;background:transparent;z-index:3;border:0;padding:0;transform-origin:30% 86%; }
+.gacha-lever i { display:block;width:10px;height:53px;position:absolute;bottom:2px;left:11px;rotate:21deg;border-radius:6px;background:linear-gradient(90deg,#856537,#fae0a0,#ae874c); }
+.gacha-lever b { position:absolute;right:0;top:0;width:30px;height:30px;border-radius:50%;background:radial-gradient(at 28% 23%,#ffc5a5,#b23f40 52%,#612b32 87%);box-shadow:1px 3px 4px #18342b70; }
+.charge-lights { display:flex;align-items:center;gap:7px;margin:15px 0 10px;color:#696149;font-size:.8rem; }
+.charge-lights i { height:13px;width:13px;border-radius:50%;border:1px solid #c1af81;background:#d8d2bb; }
+.charge-lights i.lit { background:#e4ad3b;box-shadow:0 0 8px #e5bb59;border-color:#ad8132; }
+.pickup-tickets { display:grid;gap:8px;width:100%;margin:12px 0; }
+.pickup { display:flex;gap:8px;align-items:center;color:#725626;border:1px dashed #b89b61;border-radius:7px;padding:8px;background:#fff7dc; }
+.pickup.hell { color:#8c3c39;border-color:#b57a6d;background:#fff0e5; }.pickup span{font-size:.82rem}.pickup strong{margin-left:auto;font:700 1.5rem ui-monospace,monospace}
+
+.label-drawer { display:flex;flex-wrap:wrap;gap:12px;align-items:center; }
+.label-drawer strong { color:#735731;padding:4px 10px;background:#f5eedb;border-radius:6px; }
+.be-card.demo-head,.opening-day,.call-header { display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap; }
+.demo-head h1,.demo-head p,.demo-head label,.opening-day h2,.opening-day p,.room-intro p { margin:0; }
+.demo-head label { min-width:min(215px,100%); }
+.demo-head,.room-intro,.opening-day { padding-block:20px; }
+.room-intro h1 { margin:6px 0; }
+.room-intro p:not(.be-eyebrow),.opening-day p { color:#637568;font-size:.9rem; }
+.opening-day h2 { font-size:1.23rem; }
+.opening-day .button { margin:0; }
+.demo-room { display:grid;gap:24px;align-items:center; }
+.demo-letter { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+.demo-room:not(.demo-letter) .lobby-tree { order:1; }
+.demo-letter .lobby-tree { align-self:start; }
+.be-room h1,.call-stage,.mission-paper { overflow-wrap:anywhere; }
+
+.call-header span,.call-header a { display:flex;align-items:center;gap:9px;color:#8b6934;font-size:.87rem;letter-spacing:.08em; }
+.letter-symbols,.letter-keywords,.letter-drawing,.letter-preferences { margin:12px auto 0;text-align:center; }
+.letter-symbols strong { color:var(--pine);font:600 clamp(1.55rem,4vw,2.4rem)/1.6 'Noto Serif TC Variable',serif; }
+.letter-keywords { display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:10px; }
+.letter-keywords strong { color:var(--pine);border-bottom:2px solid #c5a365;font-size:clamp(1.1rem,2.6vw,1.5rem);padding:5px; }
+.letter-preferences { max-width:420px; }
+.letter-preferences div { display:grid;grid-template-columns:5em 1fr;gap:10px;text-align:left;border-top:1px solid #d6bc8c70;padding:10px 0; }
+.letter-preferences dt { color:#865c2d; }
+.letter-preferences dd { margin:0; }
+.letter-drawing :is(svg,img) { display:block;width:min(100%,440px);height:auto;max-height:45vh;object-fit:contain;margin:auto;border:1px solid #e4d9bd;border-radius:9px;background:white; }
+.call-gifts { list-style:none;padding:0;display:grid;gap:10px;text-align:left; }
+.call-gifts li { display:flex;align-items:center;gap:14px;padding:12px;border-radius:10px;background:#f1e8d3; }
+
+.call-stage { max-width:950px;margin:auto;background:#fffcf4;border:1px solid #dacaa6;border-radius:20px;overflow:hidden; }
+.call-header,.call-stage footer { padding:18px clamp(14px,3vw,28px); }
+.call-header a { color:#46644e;text-decoration:none; }
+.call-sheet { animation:toy-arrive .4s ease-out; }
+.call-banner { display:flex;align-items:center;justify-content:center;gap:5%;padding:30px;min-height:230px;text-align:center; }
+.call-banner .toy-photo { width:30%;max-width:230px;height:auto;filter:drop-shadow(0 6px 10px #122d2460); }
+.call-banner span { font-size:.96rem;letter-spacing:.13em;color:#f8d895; }
+.call-banner h2 { color:#fffcf1;font-size:clamp(2.1rem,5.5vw,4rem);margin:5px 0; }
+.call-banner p { margin:0;font-size:clamp(1.15rem,2.45vw,1.65rem); }
+.call-banner strong { color:#ffe1a1; }
+.call-gifts,.call-clue { max-width:675px;text-align:center;margin:22px auto;padding:0 20px; }
+.call-gifts li { justify-content:center; }
+.call-gifts span { white-space:nowrap;color:#846134; }
+.call-gifts li+li span { color:#993c39; }
+.call-clue h3 { font:600 .89rem 'Noto Sans TC Variable',sans-serif;letter-spacing:.12em;color:#826638; }
+.call-stage footer { text-align:right;border-top:1px solid #e9debe; }
+.call-stage footer .button { margin:0; }
+.call-stage.projection { max-width:1300px; }
+.projection .call-banner { min-height:42vh; }
+.projection .letter-keywords strong,.projection .call-gifts,.projection .letter-symbols p { font-size:clamp(1.4rem,3vw,2.65rem); }
+.projection .letter-symbols strong { font-size:clamp(2rem,5vw,4.25rem); }
+.projection h2 { font-size:clamp(2.5rem,8vw,7rem); }
+
+.backend-shell:has(.projector-view) .be-header,.be-main:has(.projector-view)>.be-back { display:none; }
+.be-main:has(.projector-view) { max-width:1450px; }
+@keyframes toy-arrive { from{opacity:.3;transform:translateY(8px)}to{opacity:1;transform:translateY(0)} }
+@keyframes toy-rock { 20%{transform:rotate(-3deg)}55%{transform:rotate(4deg)}80%{transform:rotate(-1deg)} }
+@keyframes toy-roll { 45%{transform:translate(4px,-7px) rotate(3deg)} }
+@keyframes capsule-drop { 0%{transform:translateY(-33px) rotate(-35deg)}65%{transform:translateY(2px)}85%{transform:translateY(-5px)} }
+@media(max-width:690px) {
+  .wizard-title { display:block; }.wizard-steps { margin-top:7px; }.workshop-preview,.toy-room,.village-lobby.with-invite { grid-template-columns:1fr; }
+  .workshop-preview .toy-scenery { min-height:188px; }.workshop-preview .gacha-toy { scale:.69;margin:-36px 0; }
+  .photo-stand { width:180px;height:170px; }.workshop-caption,.toy-script { padding:17px 20px; }
+  .workshop-shelf { grid-template-columns:repeat(4,minmax(0,1fr));gap:5px; }.backend-shell .workshop-option { font-size:.72rem; }
+  .workshop-option .toy-photo { height:45px; }.wizard-footer .button{width:100%;margin-right:0}
+  .tree-scene { min-height:337px; }.invite-card { display:grid;grid-template-columns:1fr auto;justify-items:start;text-align:left;padding:18px;column-gap:8px; }
+  .invite-card>svg:first-child { display:none; }.invite-card .invite-qr { grid-row:1/6;grid-column:2;width:99px;height:99px; }.invite-card p{font-size:.76rem;margin:0}
+  .gacha-room .toy-scenery { min-height:258px; }.gacha-room .gacha-toy { scale:.88; }
+
+  .ornament { padding:5px 6px;gap:4px; }
+  .ornament strong { font-size:clamp(.75rem,3.5vw,.87rem); }
+  .ornament-dot,.tree-foot i { width:9px;height:9px; }
+  .tree-foot { gap:4px;padding:10px;font-size:.73rem; }
+  .demo-letter { grid-template-columns:minmax(0,1fr);gap:14px; }
+  .demo-letter .lobby-tree { order:1; }
+  .be-card.demo-head { gap:5px; }
+  .demo-head label { flex:1 1 100%;gap:4px; }
+  .opening-day .button,.call-stage footer .button { width:100%; }
+  .call-banner { min-height:190px;padding:22px; }
+  .call-banner span { letter-spacing:0;font-size:.84rem; }
+
+  .gacha-room .toy-script { padding:18px; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .backend-shell *, .backend-shell *::before,.backend-shell *::after { animation:none!important;transition:none!important; }
+}

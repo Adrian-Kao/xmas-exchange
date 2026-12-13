@@ -33,10 +33,13 @@ npm run benchmark -- --url=http://127.0.0.1:4177 --out=artifacts/rotation-optimi
 
 ## 啟動
 
-需要 Node.js 22.18 以上（本機使用 24）。不需要 Docker、資料庫服務或環境變數。
+需要 Node.js 22.18 以上（本機使用 24）、Docker Desktop，以及本機 Supabase。完整設定與舊資料匯入見 [SUPABASE_MIGRATION.md](SUPABASE_MIGRATION.md)。
 
 ```sh
 npm install
+npm run supabase:start
+# 複製 .env.example 為 .env.local，填入本機 URL 與 server-only key
+# npx supabase status 可查閱本機資訊；不要把 secret key 放進 VITE_*。
 npm run dev
 ```
 
@@ -49,38 +52,74 @@ npm run build
 npm start          # http://127.0.0.1:2567
 ```
 
-資料存在 `data/`（SQLite 檔 `giftexchange.db` 與上傳圖片 `media/`），已列入 `.gitignore`。刪掉這個資料夾就是清空所有活動。
+開發 Supabase 專案為 `xmas-codex-dev-supabase`，API 使用 55321、資料庫使用 55322、Studio 使用 55323，與原有 543xx 專案分開。房間、身分碼雜湊、筆畫與歷史存於 PostgreSQL，圖片存於私密 Storage bucket。`data/` 只供舊 SQLite 匯入，不再是執行時資料來源；刪除它不會清空 Supabase。
+
+只開發 3D 首頁可用 `npm run dev:web`，不需要啟動後端。既有 Supabase 資料庫升級請使用 `npx supabase migration up`，不要用 `db reset`。本次修改不會自動操作遠端專案。
+
+## 回房、任務信與開箱
+
+首頁選「直接試玩」可用四位範例玩家體驗任務信或扭蛋和叫號，不需登入，也不會儲存進度。
+
+選「回到房間」會進入「我的聖誕樹林」。每間你已加入且仍進行中的房間都有一棵掛著星星的樹，只有一間時也會顯示樹林。樹上的吊飾對應參加者。點樹或名牌即可回房。已完成的房間在「我的活動」裡。換裝置時，從「回到房間」選擇「以身分碼恢復」，驗證後會直接回到樹林。
+
+- 拖曳可在雪地移動，雙指或滾輪可縮放。點選場景後也能用方向鍵或 WASD 移動，Q、E 轉向。按準星回到森林入口。
+- 右上角清單可以定位聖誕樹或直接進房。沒有 WebGL 2 時會自動顯示清單。
+- 房主在創建房間時填寫「聖誕樹名稱」，鎖定名單前還能從「房間設定」修改。樹名沿用原本的活動名稱欄位，舊房間保留原名。
+
+1. 房主建立房間時指定開箱日期，再透過邀請碼、連結或 QR Code 邀請朋友。每個人加入後都有自己的聖誕樹吊飾。可用手指、滑鼠或左右鍵旋轉樹，也能展開完整名單。
+2. 房主鎖定名單後，注音、Emoji、關鍵字、你畫我猜與匿名願望池只需提交對應的線索、畫作或商品。小天使可選擇是否事先收集喜好。收到所有線索後，房主寄出任務信。沒有收集喜好的小天使房間會直接寄信。新信會在聖誕紅的全螢幕畫面送達，送禮人拆信查看對象與線索，無須填寫答案或猜測。點「收起信件」回房，隨時可按「再讀任務信」。已讀的信在重新進房時會保持收起，開始開箱後畫面會切到當輪揭曉。匿名願望池只填商品名稱和選填的商品連結。拆信後，點有箭頭的卡片會在新分頁開啟對應商品，沒有連結的卡片只顯示名稱。
+3. 天堂地獄由後端在鎖定名單時分配兩份禮物。每人用手機輕搖五次抽出天堂扭蛋，再搖五次抽出地獄扭蛋。掉出的扭蛋會自動打開。已抽出的扭蛋和編號會保留，尚未累積到五次的燈號只留在當前頁面。
+4. 以台灣日期（Asia/Taipei）為準，當天由房主按「開始開箱」。天堂地獄要等全員抽完兩顆。每輪同步叫一位送禮人，顯示收禮人與本輪的公開線索，或兩份禮物各自的編號和收禮人。小天使和匿名願望池只公布送禮人與收禮人。匿名願望池在開箱後停止提供商品清單，投影畫面與活動紀錄都不顯示商品或歸屬。房主按「下一位送禮人」推進，最後按「完成開箱」。重新整理會回到目前的叫號，跨午夜也能繼續。若錯過開箱日，房主可以重新指定日期。
+5. 成員可另開「投影畫面」查看當輪資訊。配對、信件已讀狀態及開箱進度使用原有的 Supabase 活動資料與版本檢查。舊版已進入揭曉、尚未完成的活動會保留配對，改由房主重新從第一位送禮人開始叫號。
+
+**手機感應**需要可使用動作感應的手機瀏覽器及安全連線。請使用 HTTPS 網址，依瀏覽器提示授權。開發電腦的 localhost 只代表這台電腦，在手機開啟一般 HTTP 區網位址無法取代 HTTPS。按鈕、拉桿與鍵盤都不會累積搖動次數。自動化測試使用模擬感應事件，真機驗收請測試連續搖動、授權遭拒、重新整理後續抽和另一位參加者的同步畫面。
 
 ## 架構
 
 | 部分 | 做法 |
 |---|---|
-| 即時房間 | [Colyseus](https://colyseus.io) 0.18：一個活動對應一個房間；房間內所有操作走 `room.request('rpc')`，由伺服器依序處理；有變動時主動推送每個人自己能看的狀態 |
+| 即時房間 | [Colyseus](https://colyseus.io) 0.18：一個活動對應一個房間；依成員權限產生個人狀態，跨 Node 程序的變動由版本輪詢同步 |
 | HTTP | Express：建立身分、建立／加入活動、我的活動列表、圖片上傳與下載 |
-| 資料 | Node 內建 `node:sqlite`；活動整份存成 JSON，筆畫另存 |
+| 資料 | Supabase PostgreSQL；JSONB 活動、成員索引、筆畫與圖片提交狀態透過 SQL RPC 原子寫入 |
 | 身分 | 輸入暱稱即建立；瀏覽器保存身分碼，可在「我的身分」複製到其他裝置恢復 |
 | 圖片 | 伺服器檢查格式與大小，重新編碼去除 EXIF 等中繼資料；只有有權限的人能讀取 |
 
-主要程式：`server/game/logic.ts`（七種玩法規則）、`server/GiftRoom.ts`（Colyseus 房間）、`server/http.ts`（HTTP 路由）、`server/store.ts`（SQLite）、`src/lib/server.ts`（前端連線）。
+主要程式：`server/game/logic.ts`（七種玩法規則）、`server/GiftRoom.ts`（Colyseus 房間）、`server/http.ts`（HTTP 路由）、`server/store.ts`（Supabase 持久化）、`supabase/migrations/`（資料庫交易與權限）、`src/lib/server.ts`（前端連線）。
+
+每次寫入都有獨立 `lock_version`，包含私人草稿。Node 程序內依房間排序，跨程序以資料庫列鎖與 compare-and-swap 防止覆蓋；衝突時重新讀取並重新驗證人數、階段與草稿版本。正式抽籤仍由後端決定，只會保存成功提交的結果。建房請求的去重紀錄與房間在同一個交易中建立。
+
+瀏覽器不直接讀寫 Supabase；`anon`／`authenticated` 無權存取含秘密的資料表或後端 RPC。現有暱稱與身分碼機制保留，**沒有改成 Supabase Auth**。未揭曉答案、願望擁有者與其他人的配對仍由既有個人 DTO 控制。
 
 ## 部署給朋友使用
 
-任何能跑 Node.js、而且有**永久磁碟**的平台都可以（例如 Render、Railway、Fly.io）：
+使用可提供 Node.js 與 WebSocket 的平台，並設定 Supabase：
 
 - Build 指令：`npm install && npm run build`
 - Start 指令：`npm start`
-- 掛一個永久磁碟，設定環境變數 `DATA_DIR` 指向它（否則重新部署會清空活動）
+- 設定 `SUPABASE_URL` 與 `SUPABASE_SERVICE_ROLE_KEY`（或 `SUPABASE_SECRET_KEY`），僅供 Node 使用
+- 先備份資料，再將 migrations 套用到已審核的目的資料庫；私密 `media` bucket 由 migration 建立
 - 平台會自動設定 `PORT`
 
 部署後的網址就是邀請連結的網址，朋友直接打開即可。
 
+持久化不再依賴 Node 的永久磁碟。資料庫可協調多個 Node 寫入者，但正式部署預設仍為單一 Colyseus 程序；跨機房間路由、Redis presence／driver 與負載平衡尚未配置。跨程序版本通知約每 750 ms 檢查一次，不廣播整份秘密 JSON。
+
 ## 測試
 
 ```sh
-npm run test:server   # 伺服器端對端測試（真實伺服器 + Colyseus 連線，七種玩法完整流程）
-npm run test:ui       # 瀏覽器整合測試（獨立連接埠與暫存資料，不影響開發資料）
+npm run test:server   # 獨立 Supabase + 真實 API/Colyseus、七種玩法、交易、併發與舊資料匯入
+npm run test:ui       # 同一隔離策略，執行真實桌面/手機表單及畫板測試
 npm test              # 首頁 3D 測試
+npm run typecheck
+npm run lint
+npm run build
 ```
+
+後端與 UI 測試各自先重設專用 `xmas-codex-tests` 堆疊（API 56321、DB 56322），不讀 `.env.local`，並清除繼承的資料庫設定。主機共用鎖避免不同 checkout 同時重設同一堆疊；CLI 呼叫前驗證 project／ports，並拒絕測試目錄內的 dotenv 覆寫。啟動應用前會同時驗證 API 與 PostgreSQL 的本次 run ID。測試 fixture 只寫入這個專用資料庫，直接繞過 wrapper 執行會拒絕開始。測試堆疊保留供除錯，下次執行會重建資料；不要在其中存正式活動。若 runner 異常中止，先確認子伺服器已停止，再清除錯誤訊息列出的系統暫存鎖。
+
+圖片採 `pending → committed` 提交；SQL 與物件儲存無法共用一個交易，因此逾時補償先鎖定並檢查提交狀態，已提交的圖片不會被刪除。中斷遺留的暫存上傳可先 `npm run media:cleanup` 預覽，再加 `-- --apply` 清理，詳見遷移文件。
+
+畫作上傳必須提供 revision。無法確認 Storage 是否完成時會保留 pending 清理紀錄。新版願望池不收集商品圖片或價格，舊房間保留的圖片只有原上傳者可以讀取。天堂地獄新活動的提供者貼標順序使用獨立隨機排列，願望池只回傳明列的公開欄位。這次審查的發現、修正與回歸驗證見 [SUPABASE_REVIEW.md](SUPABASE_REVIEW.md)。
 
 ## 操作
 
@@ -89,7 +128,7 @@ npm test              # 首頁 3D 測試
 - 點選可見物件或物件下方標籤，轉到正面並放大，同時記錄探索進度。拖曳超過 8 CSS px 不會誤觸點選。
 - 頂部「玩法一覽」是可用 Tab／Enter 操作的輔助入口，選取時球體平滑轉向對應物件。
 - 「如何開始」提供操作說明。手機仍可在球體上垂直捲動頁面。
-- 下方保留奶油白「加入房間」與深綠「創建房間」入口，目前顯示即將開放提示。
+- 下方保留奶油白「加入房間」與深綠「創建房間」入口，連接目前的建立／加入流程。
 - 放大後可用「返回全景」、Esc、方向鍵或直接拖曳解除鎖定；減少動態模式立即定位。
 - 系統開啟「減少動態效果」時，關閉雪花、慣性與非必要動畫；仍能主動旋轉及選取。
 
@@ -160,4 +199,4 @@ Playwright 會啟動／沿用 5173 上的開發伺服器，操作真正的 canva
 
 ## 範圍與限制
 
-首頁的 3D 探索、旋轉與聚焦保留原本實作。後端為 Colyseus + SQLite，支援暱稱身分與身分碼恢復、持久化房間、七種玩法、匿名配對、畫板、圖片上傳、即時同步與揭曉歷史。未加入交易或音效。玻璃採 Fresnel shader 與曲面反光的低成本近似；模型仍為原有一致風格的程式化微縮物件。
+首頁的 3D 探索、旋轉與聚焦沿用原本實作。後端為 Express／Colyseus + Supabase PostgreSQL／私密 Storage，支援暱稱身分與身分碼恢復、持久化房間、七種玩法、匿名配對、畫板、圖片上傳、即時同步與揭曉歷史。玻璃採 Fresnel shader 與曲面反光，玩法卡使用微縮模型渲染的 WebP 圖片。大廳共用首頁的 3D 聖誕樹模型和旋轉控制器，沒有 WebGL 2 時以樹圖和可旋轉的姓名掛件替代。

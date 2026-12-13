@@ -40,7 +40,7 @@ function ribbon(p: THREE.Object3D, at: number[], scale = 1, color = palette.ivor
   }
   box(g, [0.2, 0.3, 0.2], [0, 0, 0.08], color);
 }
-function gift(p: THREE.Object3D, at: number[], size: number, color = palette.red, ribbonColor = palette.ivory) {
+export function gift(p: THREE.Object3D, at: number[], size: number, color = palette.red, ribbonColor = palette.ivory) {
   const g = new THREE.Group(); g.position.set(at[0], at[1], at[2]); p.add(g);
   box(g, [size, size, size], [0, size / 2, 0], color);
   box(g, [size * 1.07, size * 0.18, size * 1.07], [0, size * 0.94, 0], color);
@@ -64,6 +64,12 @@ function star(parent: THREE.Object3D, at: number[], radius: number) {
   const m = mesh(parent, new THREE.ExtrudeGeometry(shape, { depth: 0.12, bevelEnabled: true, bevelSize: 0.04, bevelThickness: 0.04, bevelSegments: 2, steps: 1 }), palette.gold, at, 0.5);
   m.material = new THREE.MeshStandardMaterial({ color: '#ffe3a0', emissive: '#e4aa46', emissiveIntensity: 0.6, roughness: 0.32, metalness: 0.4 });
 }
+export function createLobbyTree() {
+  const root = new THREE.Group();
+  pine(root, 0, 0, 1, true);
+  return root;
+}
+
 function pine(p: THREE.Object3D, x: number, z: number, scale: number, decorated = false) {
   const tree = new THREE.Group(); tree.position.set(x, 0.12, z); tree.scale.setScalar(scale); p.add(tree);
   cylinder(tree, 0.2, 0.26, 0.8, [0, 0.35, 0], palette.wood);
@@ -88,7 +94,7 @@ function pine(p: THREE.Object3D, x: number, z: number, scale: number, decorated 
   }
   return tree;
 }
-function cottage(p: THREE.Object3D, x: number, z: number, rotation: number) {
+export function cottage(p: THREE.Object3D, x: number, z: number, rotation: number) {
   const g = new THREE.Group(); p.add(g); g.position.set(x, 0.1, z); g.rotation.y = rotation;
   g.scale.set(0.6, 0.95, 0.6);
   box(g, [1.52, 1.38, 1.4], [0, 0.7, 0], '#a48063');
@@ -99,7 +105,7 @@ function cottage(p: THREE.Object3D, x: number, z: number, rotation: number) {
   window.material = new THREE.MeshStandardMaterial({ color: '#ffdc97', emissive: '#ffc473', emissiveIntensity: 0.9 });
   box(g, [0.05, 0.68, 0.07], [0, 0.86, 0.84], palette.ivory); box(g, [0.7, 0.05, 0.07], [0, 0.86, 0.84], palette.ivory);
 }
-function lantern(p: THREE.Object3D, x: number, z: number) {
+export function lantern(p: THREE.Object3D, x: number, z: number) {
   const g = new THREE.Group(); g.position.set(x, 0.15, z); p.add(g);
   cylinder(g, 0.06, 0.1, 0.75, [0, 0.375, 0], '#655240');
   box(g, [0.26, 0.4, 0.26], [0, 0.96, 0], palette.gold);

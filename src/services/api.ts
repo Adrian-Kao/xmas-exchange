@@ -1,5 +1,6 @@
 import { getIdentity, httpJson, roomConnection, ServerCallError } from '../lib/server';
 const messages: Record<string,string> = {
+  EXCHANGE_DATE:'今天不是指定開箱日，請確認房間的開箱日期。',
   AUTH_REQUIRED:'請先輸入暱稱建立身分，或以身分碼恢復。', AUTH_EXPIRED:'這個身分已失效，請重新建立或以身分碼恢復。',
   ROOM_NOT_FOUND_OR_FORBIDDEN:'找不到房間，或目前身分沒有存取權。', INVALID_JOIN_CODE:'邀請碼無效，請確認後重試。', ROOM_UNAVAILABLE:'房間已鎖定、截止或不再開放加入。', ROOM_FULL:'房間人數已滿。', HOST_ONLY:'此操作僅限房主。', INVALID_PHASE:'目前活動階段不能進行此操作。', DEADLINE_PASSED:'提交截止時間已過，請聯絡房主。', VALIDATION_FAILED:'資料不完整或格式不正確，請確認欄位與活動規則。', WISHES_INCOMPLETE:'還有人尚未提交完整願望。', DRAWS_INCOMPLETE:'還有人尚未抽取禮物。', REVISION_CONFLICT:'另一個分頁或裝置已更新資料。請重新載入後再編輯，尚未同步的內容仍保留在此頁。', MEDIA_NOT_READY:'圖片尚未完成驗證，請重新提交或稍後再試。', MEDIA_INVALID:'圖片無法驗證、超過大小限制或畫作空白。請選擇有效的 PNG、JPEG、WebP。', MEDIA_PROCESSING:'圖片正在處理，請稍後重新整理。', RATE_LIMITED:'操作過於頻繁，請稍後再試。', INTERNAL_ERROR:'暫時無法完成操作，請稍後重試。', NETWORK_ERROR:'無法連線到伺服器，已儲存的進度仍保留在伺服器。',
 };
@@ -27,7 +28,7 @@ export async function rpc(name:string,args:Args={},expectedUserId?:string):Promi
     if (HTTP_ONLY.has(name) || typeof args.p_room_id !== 'string') {
       result = await httpJson(`/api/rpc/${name}`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(args) });
     } else {
-      const room = await roomConnection(args.p_room_id);
+      const room = await roomConnection(args.p_room_id,name==='get_stage_view');
       try { result = await room.request('rpc', { name, args }, { timeout: 15000 }); }
       catch { throw new BackendError('NETWORK_ERROR', true); }
     }

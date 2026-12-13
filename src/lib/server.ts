@@ -99,9 +99,12 @@ function notifyLive(roomId: string, live: boolean) {
   for (const listener of liveListeners.get(roomId) ?? []) listener(live);
 }
 
-/** 取得（必要時建立）某個活動的即時連線。同一個活動共用一條連線。 */
-export function roomConnection(roomId: string): Promise<Room> {
-  const existing = connections.get(roomId);
+const feedKey=(id:string,projector:boolean)=>projector?id+'/stage':id;
+
+/** 投影與個人操作使用不同連線，讓伺服器選擇各自可讀的 DTO。 */
+export function roomConnection(roomId: string, projector=false): Promise<Room> {
+  const key=feedKey(roomId,projector);
+  const existing = connections.get(key);
   if (existing) return existing;
   const identity = getIdentity();
   if (!identity) return Promise.reject(new ServerCallError('AUTH_REQUIRED'));
@@ -110,32 +113,33 @@ export function roomConnection(roomId: string): Promise<Room> {
     client.auth.token = identity.token;
     let room: Room;
     try {
-      room = await client.joinOrCreate('gift', { activityId: roomId });
+      room = await client.joinOrCreate('gift', { activityId: roomId, view:projector?'stage':'player' });
     } catch (error) {
       const message = (error as Error)?.message || '';
       throw new ServerCallError(['AUTH_EXPIRED', 'ROOM_NOT_FOUND_OR_FORBIDDEN'].includes(message) ? message : 'NETWORK_ERROR', true);
     }
     room.onMessage('state', (result: Parameters<StateListener>[0]) => {
-      for (const listener of stateListeners.get(roomId) ?? []) listener(result);
+      for (const listener of stateListeners.get(key) ?? []) listener(result);
     });
-    room.onDrop(() => notifyLive(roomId, false));
-    room.onReconnect(() => notifyLive(roomId, true));
+    room.onDrop(() => notifyLive(key, false));
+    room.onReconnect(() => notifyLive(key, true));
     room.onLeave(() => {
-      if (connections.get(roomId) === connecting) connections.delete(roomId);
-      notifyLive(roomId, false);
+      if (connections.get(key) === connecting) connections.delete(key);
+      notifyLive(key, false);
     });
-    notifyLive(roomId, true);
+    notifyLive(key, true);
     return room;
   })();
-  connections.set(roomId, connecting);
-  connecting.catch(() => { if (connections.get(roomId) === connecting) connections.delete(roomId); });
+  connections.set(key, connecting);
+  connecting.catch(() => { if (connections.get(key) === connecting) connections.delete(key); });
   return connecting;
 }
 
-export function subscribeRoom(roomId: string, onState: StateListener, onLive: LiveListener) {
-  let states = stateListeners.get(roomId), lives = liveListeners.get(roomId);
-  if (!states) stateListeners.set(roomId, states = new Set());
-  if (!lives) liveListeners.set(roomId, lives = new Set());
+export function subscribeRoom(roomId: string, onState: StateListener, onLive: LiveListener, projector=false) {
+  const key=feedKey(roomId,projector);
+  let states = stateListeners.get(key), lives = liveListeners.get(key);
+  if (!states) stateListeners.set(key, states = new Set());
+  if (!lives) liveListeners.set(key, lives = new Set());
   states.add(onState);
   lives.add(onLive);
   return () => { states.delete(onState); lives.delete(onLive); };

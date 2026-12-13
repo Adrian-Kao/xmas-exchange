@@ -1,0 +1,30 @@
+{
+  "kind": "verification-summary",
+  "date": "2026-12-13",
+  "timezone": "Asia/Taipei",
+  "node": "24.19.0",
+  "supabaseCli": "3.4.0",
+  "supabaseJs": "2.119.2",
+  "postgresMajor": 17,
+  "server": {
+    "passed": 25,
+    "failed": 0,
+    "runId": "d4ba9188-42a7-4917-a26e-7e4847eea5b2"
+  },
+  "ui": {
+    "passed": 8,
+    "failed": 0,
+    "runId": "c5c87671-7d06-4f6e-a3ce-1187e1ba98ae"
+  },
+  "homepage": {
+    "passed": 22,
+    "failed": 0,
+    "hardwareGpu": true
+  },
+  "typecheck": "passed",
+  "lint": "passed",
+  "build": "passed",
+  "remoteDatabaseChanged": false,
+  "homepageSourceChanged": false,
+  "gameRulesChanged": false
+}

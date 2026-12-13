@@ -1,4 +1,4 @@
-// 活動（房間）在伺服器上的完整資料。整份以 JSON 存在 SQLite，筆畫另存一張表。
+// 活動（房間）在伺服器上的完整資料。整份以 JSONB 存在 PostgreSQL，筆畫另存一張表。
 // 欄位名稱刻意沿用前端 DTO 的 snake_case，讓回傳給瀏覽器的資料可以直接組出來。
 
 export type GameMode = 'heaven-hell' | 'zhuyin' | 'emoji' | 'keyword' | 'secret-santa' | 'anonymous-wishlist' | 'draw-wishlist';
@@ -31,12 +31,9 @@ export interface MemberRecord {
 export interface WishlistItemRecord {
   id: string;
   product_name: string;
-  product_url: string;
-  price: number | null;
-  currency: string;
-  description: string | null;
-  category: string | null;
-  image_asset_id: string | null;
+  product_url: string | null;
+  // Kept private for rooms with existing uploads.
+  image_asset_id?: string | null;
 }
 
 export interface DrawingRecord {
@@ -85,7 +82,7 @@ export interface SenderGuessRecord { receiver_id: string; guessed_giver_id: stri
 
 export interface GiftRecord { id: string; owner_id: string; gift_type: GiftType; gift_number: number; description: string | null; image_asset_id: string | null }
 
-export interface DrawResultRecord { id: string; member_id: string; gift_id: string; gift_type: GiftType; drawn_at: string | null }
+export interface DrawResultRecord { id: string; member_id: string; gift_id: string; gift_type: GiftType; dispensed_at?: string | null; drawn_at: string | null }
 
 export interface EventRecord { type: string; at: string; actor: string | null }
 
@@ -129,6 +126,7 @@ export interface Activity {
   sender_guesses: SenderGuessRecord[];
   gifts: GiftRecord[];
   draws: DrawResultRecord[];
+  giver_cursor?: number;
   events: EventRecord[];
 }
 

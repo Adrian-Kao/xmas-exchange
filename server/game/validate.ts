@@ -40,15 +40,6 @@ export function textArray(data: unknown, max: number, length: number): string[] 
   });
 }
 
-export function validUrl(url: unknown): boolean {
-  if (typeof url !== 'string' || url.length < 9 || url.length > 2048) return false;
-  if (/[\s\p{Cc}]/u.test(url) || url.includes('\\') || /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i.test(url)) return false;
-  if (!/^https?:\/\/([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?(:[0-9]{1,5})?([/?#]\S*)?$/i.test(url)) return false;
-  if (url.split('://')[1].split('/')[0].includes('@')) return false;
-  const port = /^https?:\/\/[^/?#:]+:([0-9]+)/i.exec(url)?.[1];
-  return port === undefined || (Number(port) >= 1 && Number(port) <= 65535);
-}
-
 export function money(value: unknown, allowNull = true): number | null {
   if ((value === null || value === undefined) && allowNull) return null;
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 99999999) fail('VALIDATION_FAILED');
@@ -84,7 +75,7 @@ const SETTING_KEYS: Record<GameMode, (keyof Settings)[]> = {
 };
 const SETTING_DEFAULTS: Record<GameMode, Settings> = {
   'heaven-hell': { exclude_own_gifts: true },
-  'anonymous-wishlist': { max_items_per_member: 1, allow_sender_guess: true },
+  'anonymous-wishlist': { max_items_per_member: 1, allow_sender_guess: false },
   emoji: { max_emojis: 5, allow_hint: true, allow_sender_guess: true },
   zhuyin: { allow_hint: true, allow_sender_guess: true },
   'secret-santa': { require_preferences: false, allow_sender_guess: true },

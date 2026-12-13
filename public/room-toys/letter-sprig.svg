@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 185 135" fill="none">
+  <defs>
+    <g id="fir" stroke-linecap="round">
+      <path d="M0 0Q52 1 110 -8" stroke="#957245" stroke-width="2"/>
+      <path d="M7 0l22 -12M16 0l25 -16M23 -1l24 -11M32 -1l28 -16M40 -2l25 -11M50 -2l20 -14M59 -3l28 -13M70 -5l23 -10M81 -5l20 -9M96 -7l18 -6M101 -7l22 -2M10 0l30 13M21 0l20 7M29 0l26 10M38 -1l23 7M46 -2l25 10M59 -3l23 8M70 -4l19 5M78 -5l22 7M92 -6l17 4" stroke="#395f4a" stroke-width="2.5"/>
+      <path d="M25 -2l30 -6M36 0l30 3M46 -3l30 -7M60 -4l22 -2M68 -3l21 6M75 -5l32 -5M12 1l20 6" stroke="#94a47a" stroke-width="2"/>
+    </g>
+    <g id="berry">
+      <circle r="7.2" fill="#a23532"/><circle cx="-2" cy="-2" r="4.8" fill="#c74c40"/><circle cx="-3" cy="-3" r="1.7" fill="#f3c6a2"/>
+    </g>
+  </defs>
+  <use href="#fir" transform="translate(27 34) rotate(61) scale(.83)"/>
+  <use href="#fir" transform="translate(39 29) rotate(7)"/>
+  <use href="#fir" transform="translate(30 24) rotate(31) scale(.72)"/>
+  <path d="M61 48Q73 34 95 37 Q84 49 61 48 M58 55Q53 68 72 86Q76 65 58 55" fill="#526f50"/>
+  <use href="#berry" x="55" y="43"/><use href="#berry" x="42" y="47"/><use href="#berry" x="51" y="56"/>
+  <path d="M135 58l2 8 8 2-8 2-2 8-2-8-8-2 8-2zm-35 33 1.5 5.5L107 98l-5.5 1.5L100 105l-1.5-5.5L93 98l5.5-1.5z" fill="#b98a40"/>
+</svg>

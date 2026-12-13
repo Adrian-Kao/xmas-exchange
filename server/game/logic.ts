@@ -1,6 +1,8 @@
 // 交換禮物的遊戲規則。每個函式在一份活動資料的副本上運作；
 // 成功才寫回（由 rpc.ts 負責），失敗丟出 GameError，副本直接丟棄，等同交易回滾。
 import { randomUUID } from 'node:crypto';
+import { productLink } from '../../shared/productLink.ts';
+import { exchangeDay, exchangeStart } from '../../shared/ceremony.ts';
 import {
   fail, GAME_MODES,
   type Activity, type DrawingRecord, type GameMode, type GiftType, type MemberRecord, type Player, type Progress,
@@ -8,7 +10,7 @@ import {
 } from './types.ts';
 import {
   field, int, isAllHan, isObject, keys, money, permutation, settings, textArray, textValue, timestamp,
-  uuid, validEmoji, validUrl, validateStrokes, zhuyinInitials, type Json,
+  uuid, validEmoji, validateStrokes, zhuyinInitials, type Json,
 } from './validate.ts';
 
 export interface Tx {
@@ -20,8 +22,7 @@ export interface Tx {
 }
 
 const ACTIVE_STATUSES = ['waiting', 'collecting', 'drawing', 'assigned', 'preparing', 'revealing'];
-const TEXT_GUESS_MODES: GameMode[] = ['zhuyin', 'emoji', 'keyword', 'draw-wishlist'];
-const HISTORY_EVENTS = ['room_created', 'room_locked', 'assignments_generated', 'exchange_started', 'room_revealed', 'room_completed', 'room_archived'];
+const HISTORY_EVENTS = ['room_created', 'room_locked', 'assignments_generated', 'exchange_started', 'exchange_rescheduled', 'room_revealed', 'room_completed', 'room_archived'];
 
 const emptyProgress = (): Progress => ({ wish_submitted_at: null, assignment_viewed_at: null, guess_submitted_at: null, gift_ready_at: null, exchanged_at: null, reveal_viewed_at: null });
 const label = (type: GiftType, n: number) => (type === 'heaven' ? 'H' : 'D') + String(n).padStart(2, '0');
@@ -81,11 +82,12 @@ export function parseCreate(args: Json): { input: CreateInput; requestId: string
 }
 
 export function newActivity(player: Player, input: CreateInput, joinCode: string, now: string): Activity {
+  if (input.exchange_at && exchangeDay(input.exchange_at) < exchangeDay(now)) fail('VALIDATION_FAILED');
   const host = newMember(player.id, input.nickname ?? player.display_name, 'host', now);
   return {
     id: randomUUID(), join_code: joinCode, host_player_id: player.id, name: input.name, game_mode: input.mode, status: 'waiting',
     max_players: input.max_players, budget_min: input.budget_min, budget_max: input.budget_max, currency: input.currency, settings: input.settings,
-    join_deadline: input.join_deadline, wish_deadline: input.wish_deadline, exchange_at: input.exchange_at,
+    join_deadline: input.join_deadline, wish_deadline: input.wish_deadline, exchange_at: input.exchange_at ?? exchangeStart(exchangeDay(now)),
     locked_at: null, assigned_at: null, revealed_at: null, completed_at: null, archived_at: null,
     revision: 1, created_at: now,
     members: [host], wishes: [], assignments: [], guesses: [], sender_guesses: [], gifts: [], draws: [],
@@ -116,8 +118,6 @@ export function joinActivity(tx: Tx, nicknameRaw: unknown) {
 
 export function roomState(tx: Tx) {
   const a = tx.a, m = member(tx), active = activeMembers(a);
-  const drawn = new Set(a.draws.filter(d => d.drawn_at).map(d => d.member_id));
-  const sg = a.sender_guesses.find(s => s.receiver_id === m.id);
   const open = a.status === 'collecting' && (!a.wish_deadline || Date.parse(a.wish_deadline) >= Date.parse(tx.now));
   return {
     room: {
@@ -131,13 +131,14 @@ export function roomState(tx: Tx) {
     progress: {
       member_count: active.length,
       submitted_count: active.filter(x => x.progress.wish_submitted_at).length,
-      drawn_count: drawn.size,
+      drawn_count: completedDraws(a),
       gift_ready_count: active.filter(x => x.progress.gift_ready_at).length,
       exchanged_count: active.filter(x => x.progress.exchanged_at).length,
     },
     my_progress: m.progress,
-    my_sender_guess: sg ? { guessed_giver_id: sg.guessed_giver_id, is_correct: a.revealed_at ? sg.is_correct : null } : null,
-    permissions: { can_submit_wish: open, can_draw: a.status === 'drawing', can_reveal: m.role === 'host' && a.status === 'revealing', can_manage: m.role === 'host' },
+    my_capsules: a.game_mode === 'heaven-hell' ? capsuleState(a, m.id) : null,
+    reveal_stage: a.status === 'revealing' ? revealStage(tx) : null,
+    permissions: { can_submit_wish: open, can_draw: a.status === 'drawing', can_reveal: m.role === 'host' && ['assigned','preparing','drawing','revealing'].includes(a.status) && (a.giver_cursor !== undefined || isExchangeDay(tx)) && (a.game_mode !== 'heaven-hell' || completedDraws(a) === activeMembers(a).length), can_manage: m.role === 'host' },
   };
 }
 
@@ -158,7 +159,11 @@ export function updateRoomSettings(tx: Tx, args: Json) {
   if ('currency' in patch) { if (typeof patch.currency !== 'string' || !/^[A-Z]{3}$/.test(patch.currency)) fail('VALIDATION_FAILED'); a.currency = patch.currency; }
   if ('join_deadline' in patch) a.join_deadline = timestamp(patch.join_deadline);
   if ('wish_deadline' in patch) a.wish_deadline = timestamp(patch.wish_deadline);
-  if ('exchange_at' in patch) a.exchange_at = timestamp(patch.exchange_at);
+  if ('exchange_at' in patch) {
+    const date = timestamp(patch.exchange_at);
+    if (!date || exchangeDay(date) < exchangeDay(tx.now)) fail('VALIDATION_FAILED');
+    a.exchange_at = date;
+  }
   if (a.max_players < activeMembers(a).length || (a.join_deadline && a.wish_deadline && a.join_deadline > a.wish_deadline)) fail('VALIDATION_FAILED');
   if (a.budget_min !== null && a.budget_max !== null && a.budget_min > a.budget_max) fail('VALIDATION_FAILED');
   bump(tx, m, 'settings_updated');
@@ -217,11 +222,13 @@ export function lockRoom(tx: Tx, args: Json) {
   a.locked_at = tx.now;
   if (a.game_mode === 'heaven-hell') {
     for (const type of ['heaven', 'hell'] as GiftType[]) {
-      const recipients = permutation(ids, a.settings.exclude_own_gifts !== false);
-      ids.forEach((owner, i) => {
+      // Public member IDs must not identify gift owners through sequential labels.
+      const owners = permutation(ids, false);
+      const recipients = permutation(owners, a.settings.exclude_own_gifts !== false);
+      owners.forEach((owner, i) => {
         const gift = { id: randomUUID(), owner_id: owner, gift_type: type, gift_number: i + 1, description: null, image_asset_id: null };
         a.gifts.push(gift);
-        a.draws.push({ id: randomUUID(), member_id: recipients[i], gift_id: gift.id, gift_type: type, drawn_at: null });
+        a.draws.push({ id: randomUUID(), member_id: recipients[i], gift_id: gift.id, gift_type: type, dispensed_at: null, drawn_at: null });
       });
     }
     a.status = 'drawing'; a.assigned_at = tx.now;
@@ -274,7 +281,9 @@ export function archiveRoom(tx: Tx) {
 function wishPayload(tx: Tx, w: WishRecord | undefined) {
   if (!w) return null;
   let payload: Record<string, unknown> = w.payload;
-  if (tx.a.game_mode === 'draw-wishlist') {
+  if (tx.a.game_mode === 'anonymous-wishlist') {
+    payload = { items: (w.payload.items as WishlistItemRecord[]).map(publicItem) };
+  } else if (tx.a.game_mode === 'draw-wishlist') {
     const d = w.payload as unknown as DrawingRecord;
     payload = { drawing_id: d.drawing_id, revision: d.revision, canvas_width: 800, canvas_height: 500, background_color: '#ffffff', strokes: tx.getStrokes(d.drawing_id), image_asset_id: d.image_asset_id };
   }
@@ -283,7 +292,6 @@ function wishPayload(tx: Tx, w: WishRecord | undefined) {
 
 export function validateWish(tx: Tx, w: WishRecord, complete: boolean) {
   const a = tx.a, p = w.payload;
-  if (complete && ['zhuyin', 'emoji', 'keyword', 'draw-wishlist'].includes(a.game_mode) && !w.answer?.trim()) fail('VALIDATION_FAILED');
   let hint: string | null = null;
   if (a.game_mode === 'zhuyin') {
     const symbols = p.symbols as string[];
@@ -310,8 +318,8 @@ export function validateWish(tx: Tx, w: WishRecord, complete: boolean) {
     }
   } else if (a.game_mode === 'anonymous-wishlist') {
     const items = p.items as WishlistItemRecord[];
-    if (items.length > (a.settings.max_items_per_member ?? 1) || (complete && items.length < 1)) fail('VALIDATION_FAILED');
-    if (items.some(i => !validUrl(i.product_url))) fail('VALIDATION_FAILED');
+    if (!Array.isArray(items) || items.length > (a.settings.max_items_per_member ?? 1) || (complete && items.length < 1)) fail('VALIDATION_FAILED');
+    if (items.some(i => !i.product_name?.trim() || (i.product_url != null && !productLink(i.product_url)))) fail('VALIDATION_FAILED');
   } else if (a.game_mode === 'draw-wishlist') {
     const d = p as unknown as DrawingRecord;
     validateStrokes(tx.getStrokes(d.drawing_id), complete);
@@ -337,7 +345,7 @@ function ensureWish(tx: Tx, m: MemberRecord, expected: unknown, initialPayload: 
 
 const ALLOWED_WISH_KEYS: Partial<Record<GameMode, string[]>> = {
   zhuyin: ['answer', 'symbols', 'hint'], emoji: ['answer', 'emojis', 'hint'], keyword: ['answer', 'keywords'],
-  'secret-santa': ['answer', 'interests', 'preferred_categories', 'avoid_items', 'note'], 'anonymous-wishlist': ['answer', 'items'],
+  'secret-santa': ['answer', 'interests', 'preferred_categories', 'avoid_items', 'note'], 'anonymous-wishlist': ['items'],
 };
 
 export function saveWish(tx: Tx, args: Json) {
@@ -348,7 +356,7 @@ export function saveWish(tx: Tx, args: Json) {
   const p = args.p_payload;
   keys(p, allowed);
   const w = ensureWish(tx, m, args.p_expected_revision, () => ({}));
-  w.answer = field(p, 'answer', 0, 200);
+  w.answer = 'answer' in p ? field(p, 'answer', 0, 200) : null;
   w.revision++;
   if (a.game_mode === 'zhuyin') w.payload = { symbols: zhuyinInitials(textArray(p.symbols, 20, 8)), hint: field(p, 'hint', 0, 200) };
   else if (a.game_mode === 'emoji') w.payload = { emojis: textArray(p.emojis, 8, 32), hint: field(p, 'hint', 0, 200) };
@@ -363,20 +371,19 @@ export function saveWish(tx: Tx, args: Json) {
     const old = (w.payload.items as WishlistItemRecord[] | undefined) ?? [];
     const kept = new Set<string>();
     const items = p.items.map((raw: unknown): WishlistItemRecord => {
+      // Older clients may still send price and description fields. Never publish or save them.
       keys(raw, ['id', 'product_name', 'product_url', 'price', 'currency', 'description', 'category']);
       const id = raw.id === undefined || raw.id === null || raw.id === '' ? randomUUID() : uuid(raw.id);
       const previous = old.find(i => i.id === id);
       if (raw.id && !previous) fail('VALIDATION_FAILED');
       if (kept.has(id)) fail('VALIDATION_FAILED');
       kept.add(id);
-      const url = field(raw, 'product_url', 1, 2048);
-      if (!validUrl(url)) fail('VALIDATION_FAILED');
-      if (raw.price !== undefined && raw.price !== null && typeof raw.price !== 'number') fail('VALIDATION_FAILED');
-      const currency = field(raw, 'currency', 0, 3) ?? a.currency;
-      if (!/^[A-Z]{3}$/.test(currency)) fail('VALIDATION_FAILED');
+      const rawUrl = field(raw, 'product_url', 0, 2048);
+      const url = productLink(rawUrl);
+      if (rawUrl && !url) fail('VALIDATION_FAILED');
       return {
-        id, product_name: field(raw, 'product_name', 1, 200)!, product_url: url!, price: money(raw.price), currency,
-        description: field(raw, 'description', 0, 500), category: field(raw, 'category', 0, 50), image_asset_id: previous?.image_asset_id ?? null,
+        id, product_name: field(raw, 'product_name', 1, 200)!, product_url: url,
+        ...(previous?.image_asset_id ? { image_asset_id: previous.image_asset_id } : {}),
       };
     });
     w.payload = { items };
@@ -421,12 +428,12 @@ export function saveDrawing(tx: Tx, args: Json) {
   editable(tx);
   if (a.game_mode !== 'draw-wishlist') fail('INVALID_PHASE');
   validateStrokes(args.p_strokes, false);
-  const answer = textValue(args.p_answer, 0, 200);
   const w = ensureWishForDrawing(tx, m, args.p_expected_revision);
   const d = w.payload as unknown as DrawingRecord;
   tx.setStrokes(d.drawing_id, args.p_strokes as StrokeDocument);
   d.revision++;
-  w.answer = answer; w.revision++;
+  if ('p_answer' in args) w.answer = textValue(args.p_answer, 0, 200);
+  w.revision++;
   return { drawing_id: d.drawing_id, revision: d.revision, wish: wishPayload(tx, w) };
 }
 
@@ -453,11 +460,8 @@ function myAssignment(tx: Tx) {
 }
 
 export function getMyAssignment(tx: Tx) {
-  const { x } = myAssignment(tx), g = tx.a.guesses.find(q => q.assignment_id === x.id);
-  return {
-    assignment_id: x.id, receiver: person(memberById(tx.a, x.receiver_id)),
-    guess: g ? { guess_text: g.guess_text, wishlist_item_id: g.wishlist_item_id, status: g.status, revision: g.revision, is_correct: tx.a.revealed_at ? g.is_correct : null } : null,
-  };
+  const { x } = myAssignment(tx);
+  return { assignment_id: x.id, receiver: person(memberById(tx.a, x.receiver_id)) };
 }
 
 /** 送禮者看得到的線索；只用已鎖定的願望，不包含答案。 */
@@ -478,38 +482,19 @@ export function getMyTargetClue(tx: Tx) {
   return clue(tx, myAssignment(tx).x.receiver_id);
 }
 
-function lockedItems(a: Activity) {
-  return a.wishes.filter(w => w.status === 'locked').flatMap(w => ((w.payload.items as WishlistItemRecord[] | undefined) ?? []).map(i => ({ item: i, owner: w.member_id })));
+function publicItem(item: WishlistItemRecord) {
+  return { id: item.id, product_name: item.product_name, product_url: productLink(item.product_url) };
 }
 
 export function getAnonymousWishlist(tx: Tx) {
   const a = tx.a;
   member(tx);
-  if (a.game_mode !== 'anonymous-wishlist' || !a.assigned_at || a.status === 'cancelled' || (a.status === 'archived' && !a.revealed_at)) fail('INVALID_PHASE');
-  return { items: lockedItems(a).map(x => x.item).sort((p, q) => p.id.localeCompare(q.id)) };
-}
-
-export function submitGuess(tx: Tx, args: Json) {
-  const a = tx.a, m = member(tx);
-  if (a.status !== 'preparing' || a.game_mode === 'secret-santa' || a.game_mode === 'heaven-hell') fail('INVALID_PHASE');
-  const x = a.assignments.find(y => y.giver_id === m.id);
-  if (!x) fail('INVALID_PHASE');
-  let text: string | null = null, itemId: string | null = null;
-  if (a.game_mode === 'anonymous-wishlist') {
-    if ((args.p_guess_text ?? null) !== null || typeof args.p_wishlist_item_id !== 'string') fail('VALIDATION_FAILED');
-    const found = lockedItems(a).find(i => i.item.id === args.p_wishlist_item_id);
-    if (!found || found.owner === m.id) fail('VALIDATION_FAILED');
-    itemId = found.item.id;
-  } else {
-    if ((args.p_wishlist_item_id ?? null) !== null) fail('VALIDATION_FAILED');
-    text = textValue(args.p_guess_text, 1, 200);
-  }
-  let g = a.guesses.find(q => q.assignment_id === x.id);
-  if ((g?.revision ?? 0) !== args.p_expected_revision) fail('REVISION_CONFLICT');
-  if (!g) { g = { assignment_id: x.id, guess_text: null, wishlist_item_id: null, status: 'submitted', revision: 0, is_correct: null, submitted_at: null }; a.guesses.push(g); }
-  g.guess_text = text; g.wishlist_item_id = itemId; g.status = 'submitted'; g.revision++; g.submitted_at = tx.now;
-  m.progress.guess_submitted_at = tx.now;
-  return { revision: g.revision, status: g.status };
+  const beforeOpening = a.status === 'assigned' || a.status === 'preparing'
+    || (a.status === 'revealing' && a.giver_cursor === undefined);
+  if (a.game_mode !== 'anonymous-wishlist' || !a.assigned_at || !beforeOpening) fail('INVALID_PHASE');
+  const items = a.wishes.filter(w => w.status === 'locked')
+    .flatMap(w => (w.payload.items as WishlistItemRecord[]).map(publicItem));
+  return { items: items.sort((p, q) => p.id.localeCompare(q.id)) };
 }
 
 export function markAssignmentViewed(tx: Tx) {
@@ -518,31 +503,11 @@ export function markAssignmentViewed(tx: Tx) {
   return { viewed: true };
 }
 
-export function markGiftReady(tx: Tx, args: Json) {
-  const m = member(tx);
-  if (!['preparing', 'drawing'].includes(tx.a.status) || typeof args.p_ready !== 'boolean') fail('INVALID_PHASE');
-  m.progress.gift_ready_at = args.p_ready ? (m.progress.gift_ready_at ?? tx.now) : null;
-  bump(tx, m, 'gift_ready_changed');
-  return roomState(tx);
-}
-
-export function submitSenderGuess(tx: Tx, args: Json) {
-  const a = tx.a, m = member(tx);
-  if (a.game_mode === 'heaven-hell' || !['preparing', 'revealing'].includes(a.status) || a.revealed_at || !a.settings.allow_sender_guess) fail('INVALID_PHASE');
-  const target = activeMembers(a).find(x => x.id === args.p_guessed_giver_id);
-  if (!target || target.id === m.id) fail('VALIDATION_FAILED');
-  const existing = a.sender_guesses.find(s => s.receiver_id === m.id);
-  if (existing) existing.guessed_giver_id = target.id;
-  else a.sender_guesses.push({ receiver_id: m.id, guessed_giver_id: target.id, is_correct: null });
-  return { submitted: true };
-}
-
 // ---------- 天堂地獄 ----------
 
 function drawPayload(a: Activity, memberId: string) {
   const mine = a.draws.filter(d => d.member_id === memberId && d.drawn_at);
   if (!mine.length) return null;
-  if (mine.length !== 2) fail('INTERNAL_ERROR');
   const result: Record<string, unknown> = { drawn_at: mine.map(d => d.drawn_at!).sort()[0] };
   for (const d of mine) {
     const g = a.gifts.find(x => x.id === d.gift_id)!;
@@ -553,6 +518,36 @@ function drawPayload(a: Activity, memberId: string) {
 
 const requireHeavenHell = (a: Activity) => { if (a.game_mode !== 'heaven-hell') fail('INVALID_PHASE'); };
 
+function completedDraws(a: Activity) {
+  // Hell can only open after heaven. Existing rooms opened both at once.
+  return a.draws.filter(d => d.gift_type === 'hell' && d.drawn_at).length;
+}
+
+function capsuleState(a: Activity, memberId: string) {
+  const pending = a.draws.find(d => d.member_id === memberId && d.dispensed_at && !d.drawn_at);
+  return { pending: pending?.gift_type ?? null, results: drawPayload(a, memberId) };
+}
+
+function nextCapsule(tx: Tx, args: Json) {
+  const a = tx.a, m = member(tx);
+  requireHeavenHell(a);
+  if (args.p_gift_type !== 'heaven' && args.p_gift_type !== 'hell') fail('VALIDATION_FAILED');
+  const mine = a.draws.filter(d => d.member_id === m.id);
+  const target = mine.find(d => d.gift_type === args.p_gift_type);
+  if (!target || (target.gift_type === 'hell' && !mine.some(d => d.gift_type === 'heaven' && d.drawn_at))) fail('INVALID_PHASE');
+  return { m, target };
+}
+
+export function dispenseCapsule(tx: Tx, args: Json) {
+  const { m, target } = nextCapsule(tx, args);
+  if (!target.dispensed_at && !target.drawn_at) {
+    if (tx.a.status !== 'drawing') fail('INVALID_PHASE');
+    target.dispensed_at = tx.now;
+    bump(tx, m, null);
+  }
+  return capsuleState(tx.a, m.id);
+}
+
 export function getMyGiftLabels(tx: Tx) {
   const a = tx.a, m = member(tx);
   requireHeavenHell(a);
@@ -561,7 +556,7 @@ export function getMyGiftLabels(tx: Tx) {
 }
 
 export function giftEditable(a: Activity, memberId: string) {
-  if (a.game_mode !== 'heaven-hell' || a.status !== 'drawing' || a.draws.some(d => d.member_id === memberId && d.drawn_at)) fail('INVALID_PHASE');
+  if (a.game_mode !== 'heaven-hell' || a.status !== 'drawing' || a.draws.some(d => d.member_id === memberId && (d.dispensed_at || d.drawn_at))) fail('INVALID_PHASE');
 }
 
 export function updateMyGift(tx: Tx, args: Json) {
@@ -582,43 +577,121 @@ export function getMyDrawResults(tx: Tx) {
 export function getDrawStatus(tx: Tx) {
   const a = tx.a, m = member(tx);
   requireHeavenHell(a);
-  return { drawn_count: new Set(a.draws.filter(d => d.drawn_at).map(d => d.member_id)).size, my_drawn: a.draws.some(d => d.member_id === m.id && d.drawn_at) };
+  return { drawn_count: completedDraws(a), my_drawn: a.draws.some(d => d.member_id === m.id && d.gift_type === 'hell' && d.drawn_at) };
 }
 
-export function drawHeavenHell(tx: Tx) {
+export function drawHeavenHell(tx: Tx, args: Json) {
   const a = tx.a, m = member(tx);
   requireHeavenHell(a);
-  const existing = drawPayload(a, m.id);
-  if (existing) return existing;
-  if (a.status !== 'drawing') fail('INVALID_PHASE');
-  const mine = a.draws.filter(d => d.member_id === m.id && !d.drawn_at);
-  if (mine.length !== 2) fail('INTERNAL_ERROR');
-  for (const d of mine) d.drawn_at = tx.now;
-  bump(tx, m, 'draw_revealed');
+  if (args.p_gift_type === undefined) {
+    // Rooms locked by the previous server can finish on an older client.
+    const mine = a.draws.filter(d => d.member_id === m.id);
+    if (mine.length !== 2) fail('INVALID_PHASE');
+    if (!mine.every(d => d.drawn_at)) {
+      if (a.status !== 'drawing' || mine.some(d => 'dispensed_at' in d)) fail('INVALID_PHASE');
+      for (const d of mine) d.drawn_at ??= tx.now;
+      bump(tx, m, 'draw_revealed');
+    }
+  } else {
+    const { target } = nextCapsule(tx, args);
+    if (!target.drawn_at) {
+      if (a.status !== 'drawing' || !target.dispensed_at) fail('INVALID_PHASE');
+      target.drawn_at = tx.now;
+      bump(tx, m, 'draw_revealed');
+    }
+  }
   return drawPayload(a, m.id);
 }
 
 // ---------- 交換與揭曉 ----------
 
-export function beginExchange(tx: Tx, args: Json) {
-  const a = tx.a, m = member(tx, true);
-  if (a.status === 'revealing') return roomState(tx);
-  if (a.status !== 'preparing' && a.status !== 'drawing') fail('INVALID_PHASE');
-  const n = activeMembers(a).length;
-  if (a.game_mode === 'heaven-hell') {
-    if (new Set(a.draws.filter(d => d.drawn_at).map(d => d.member_id)).size !== n) fail('DRAWS_INCOMPLETE');
-  } else if (activeMembers(a).filter(x => x.progress.gift_ready_at).length < n && args.p_confirm_incomplete !== true) fail('VALIDATION_FAILED');
-  for (const g of a.guesses) if (g.status === 'submitted') g.status = 'locked';
-  a.status = 'revealing';
-  bump(tx, m, 'exchange_started');
+function isExchangeDay(tx: Tx) {
+  return !tx.a.exchange_at || exchangeDay(tx.a.exchange_at) === exchangeDay(tx.now);
+}
+
+// A missed day can be moved forward. An active call continues even past midnight.
+export function rescheduleExchange(tx: Tx, args: Json) {
+  const a = tx.a, host = member(tx, true);
+  if (!a.exchange_at || a.giver_cursor !== undefined || !isActiveStatus(a.status)
+    || exchangeDay(a.exchange_at) >= exchangeDay(tx.now)) fail('INVALID_PHASE');
+  if (a.revision !== args.p_expected_revision) fail('REVISION_CONFLICT');
+  const date = timestamp(args.p_exchange_at);
+  if (!date || exchangeDay(date) < exchangeDay(tx.now)) fail('VALIDATION_FAILED');
+  a.exchange_at = date;
+  bump(tx, host, 'exchange_rescheduled');
   return roomState(tx);
 }
 
-export function markExchanged(tx: Tx) {
-  const m = member(tx);
-  if (tx.a.status !== 'revealing' && tx.a.status !== 'completed') fail('INVALID_PHASE');
-  m.progress.exchanged_at ??= tx.now;
-  bump(tx, m, 'member_exchanged');
+export function beginExchange(tx: Tx) {
+  const a = tx.a, host = member(tx, true);
+  if (a.status === 'revealing' && a.giver_cursor !== undefined) return roomState(tx);
+  // Older rooms may be between the former receiver-led reveal steps.
+  if (!['assigned', 'preparing', 'drawing', 'revealing'].includes(a.status)) fail('INVALID_PHASE');
+  if (!isExchangeDay(tx)) fail('EXCHANGE_DATE');
+  if (a.game_mode === 'heaven-hell' && completedDraws(a) !== activeMembers(a).length) fail('DRAWS_INCOMPLETE');
+  a.status = 'revealing';
+  a.giver_cursor = 0;
+  bump(tx, host, 'exchange_started');
+  return roomState(tx);
+}
+
+export function projectorState(tx: Tx) {
+  member(tx);
+  const a = tx.a;
+  return {
+    room: { id: a.id, name: a.name, game_mode: a.game_mode, status: a.status, revision: a.revision, revealed_at: a.revealed_at },
+    reveal_stage: a.status === 'revealing' ? revealStage(tx) : null,
+  };
+}
+
+function currentAssignment(a: Activity) {
+  if (a.status !== 'revealing' || a.giver_cursor === undefined) return;
+  const giver = activeMembers(a)[a.giver_cursor];
+  return a.assignments.find(x => x.giver_id === giver?.id);
+}
+
+// Keep private preferences and the ownership of anonymous wishes out of both the stage and history.
+function publicClue(tx: Tx, receiverId: string) {
+  return tx.a.game_mode === 'secret-santa' || tx.a.game_mode === 'anonymous-wishlist'
+    ? null : clue(tx, receiverId);
+}
+
+function revealStage(tx: Tx) {
+  const a = tx.a, cursor = a.giver_cursor;
+  if (cursor === undefined) return null;
+  const roster = activeMembers(a), giver = roster[cursor];
+  const base = { cursor, total: roster.length, giver: giver.nickname };
+  if (a.game_mode === 'heaven-hell') {
+    const gifts = a.gifts.filter(g => g.owner_id === giver.id).map(g => {
+      const draw = a.draws.find(d => d.gift_id === g.id && d.drawn_at);
+      if (!draw) fail('DRAWS_INCOMPLETE');
+      return { label: label(g.gift_type, g.gift_number), recipient: memberById(a, draw.member_id).nickname };
+    });
+    return { ...base, gifts };
+  }
+  const pair = currentAssignment(a);
+  if (!pair) fail('INVALID_PHASE');
+  const recipient = memberById(a, pair.receiver_id).nickname;
+  const visible = publicClue(tx, pair.receiver_id);
+  return visible ? { ...base, recipient, clue: visible } : { ...base, recipient };
+}
+
+export function advanceReveal(tx: Tx, args: Json) {
+  const a = tx.a, host = member(tx, true);
+  if (a.revealed_at) return roomState(tx);
+  if (a.status !== 'revealing' || a.giver_cursor === undefined) fail('INVALID_PHASE');
+  const expected = args.p_expected_cursor;
+  if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0 || expected > a.giver_cursor) fail('REVISION_CONFLICT');
+  if (expected < a.giver_cursor) return roomState(tx);
+  if (a.giver_cursor + 1 === activeMembers(a).length) {
+    a.status = 'completed';
+    a.revealed_at = a.completed_at = tx.now;
+    bump(tx, host, 'room_revealed');
+    a.events.push({ type: 'room_completed', at: tx.now, actor: host.id });
+  } else {
+    a.giver_cursor++;
+    bump(tx, host, null);
+  }
   return roomState(tx);
 }
 
@@ -626,60 +699,20 @@ export function getRoomHistory(tx: Tx) {
   const a = tx.a;
   member(tx);
   if (!a.revealed_at) return { room_id: a.id, name: a.name, mode: a.game_mode, status: a.status, revealed_at: null, summary_only: true };
-  const assignments = [...a.assignments].sort((p, q) => p.id.localeCompare(q.id)).map(x => {
-    const w = a.wishes.find(y => y.member_id === x.receiver_id && y.status === 'locked');
-    const q = a.guesses.find(y => y.assignment_id === x.id && y.status === 'locked');
-    const sg = a.sender_guesses.find(y => y.receiver_id === x.receiver_id);
-    return {
-      assignment_id: x.id, giver: person(memberById(a, x.giver_id)), receiver: person(memberById(a, x.receiver_id)),
-      wish: { answer: w?.answer ?? null, clue: a.game_mode === 'secret-santa' ? { mode: a.game_mode } : clue(tx, x.receiver_id) },
-      guess: q ? { guess_text: q.guess_text, wishlist_item_id: q.wishlist_item_id, is_correct: q.is_correct } : null,
-      sender_guess: sg ? { guessed_giver_id: sg.guessed_giver_id, is_correct: sg.is_correct } : null,
-    };
+  const assignments = activeMembers(a).flatMap(giver => {
+    const pair = a.assignments.find(x => x.giver_id === giver.id);
+    if (!pair) return [];
+    return [{
+      assignment_id: pair.id, giver: person(giver), receiver: person(memberById(a, pair.receiver_id)),
+      clue: publicClue(tx, pair.receiver_id),
+    }];
   });
   const gifts = [...a.gifts].sort((p, q) => p.gift_type.localeCompare(q.gift_type) || p.gift_number - q.gift_number).map(g => {
     const d = a.draws.find(x => x.gift_id === g.id)!;
     return { label: label(g.gift_type, g.gift_number), gift_type: g.gift_type, owner: person(memberById(a, g.owner_id)), recipient: person(memberById(a, d.member_id)), image_asset_id: g.image_asset_id };
   });
-  const items = lockedItems(a).sort((p, q) => p.item.id.localeCompare(q.item.id)).map(({ item, owner }) => ({
-    id: item.id, owner: person(memberById(a, owner)), product_name: item.product_name, product_url: item.product_url, price: item.price, currency: item.currency, description: item.description, image_asset_id: item.image_asset_id,
-  }));
   const events = a.events.filter(e => HISTORY_EVENTS.includes(e.type)).map(e => ({ type: e.type, at: e.at }));
-  return { room_id: a.id, name: a.name, mode: a.game_mode, status: a.status, revealed_at: a.revealed_at, summary_only: false, assignments, gifts, items, events };
-}
-
-export function revealResults(tx: Tx, args: Json) {
-  const a = tx.a, m = member(tx, true);
-  if (a.revealed_at) return getRoomHistory(tx);
-  if (a.status !== 'revealing') fail('INVALID_PHASE');
-  if (a.exchange_at && Date.parse(a.exchange_at) > Date.parse(tx.now) && args.p_confirm_early !== true) fail('VALIDATION_FAILED');
-  if (a.game_mode === 'anonymous-wishlist') {
-    const items = lockedItems(a);
-    for (const g of a.guesses) {
-      if (g.status !== 'locked') continue;
-      const x = a.assignments.find(y => y.id === g.assignment_id)!;
-      g.is_correct = items.find(i => i.item.id === g.wishlist_item_id)?.owner === x.receiver_id;
-    }
-  }
-  for (const s of a.sender_guesses) {
-    const x = a.assignments.find(y => y.receiver_id === s.receiver_id);
-    if (x) s.is_correct = s.guessed_giver_id === x.giver_id;
-  }
-  a.status = 'completed'; a.revealed_at = tx.now; a.completed_at = tx.now;
-  bump(tx, m, 'room_revealed');
-  a.events.push({ type: 'room_completed', at: tx.now, actor: m.id });
-  return getRoomHistory(tx);
-}
-
-export function confirmGuessAccuracy(tx: Tx, args: Json) {
-  const a = tx.a, m = member(tx);
-  if (!a.revealed_at || !TEXT_GUESS_MODES.includes(a.game_mode)) fail('INVALID_PHASE');
-  if (typeof args.p_is_correct !== 'boolean' || !a.assignments.some(x => x.id === args.p_assignment_id && x.receiver_id === m.id)) fail('ROOM_NOT_FOUND_OR_FORBIDDEN');
-  const g = a.guesses.find(q => q.assignment_id === args.p_assignment_id && q.status === 'locked');
-  if (!g) fail('VALIDATION_FAILED');
-  g.is_correct = args.p_is_correct;
-  bump(tx, m, 'guess_accuracy_confirmed');
-  return { confirmed: true };
+  return { room_id: a.id, name: a.name, mode: a.game_mode, status: a.status, revealed_at: a.revealed_at, summary_only: false, assignments, gifts, events };
 }
 
 export function markRevealViewed(tx: Tx) {
@@ -696,6 +729,7 @@ export type MediaPurpose = 'drawing' | 'wishlist-image' | 'gift-image';
 /** 上傳前的權限與版本檢查（對應原本的 media_editable）。回傳要比對的版本。 */
 export function mediaTarget(tx: Tx, purpose: MediaPurpose, resourceId: string, expected: number | null) {
   const a = tx.a, m = member(tx);
+  if (purpose !== 'gift-image' && (expected === null || !Number.isSafeInteger(expected) || expected < 0)) fail('VALIDATION_FAILED');
   if (purpose === 'drawing') {
     editable(tx);
     const w = a.wishes.find(x => x.member_id === m.id && (x.payload as unknown as DrawingRecord).drawing_id === resourceId);
@@ -723,7 +757,7 @@ export function commitMedia(tx: Tx, purpose: MediaPurpose, resourceId: string, a
   if (purpose === 'drawing') {
     const d = w!.payload as unknown as DrawingRecord;
     validateStrokes(tx.getStrokes(d.drawing_id), true);
-    if (!w!.answer?.trim() || size.width !== 800 || size.height !== 500) fail('VALIDATION_FAILED');
+    if (size.width !== 800 || size.height !== 500) fail('VALIDATION_FAILED');
     d.image_asset_id = assetId; d.submitted_at = tx.now; d.revision++;
     w!.status = 'submitted'; w!.submitted_at = tx.now; w!.revision++;
     m.progress.wish_submitted_at = tx.now;
@@ -754,10 +788,11 @@ export function canReadAsset(tx: Tx, asset: { id: string; member_id: string; pur
     if (!owner) return false;
   }
   if (asset.member_id === m.id) return true;
+  if (asset.purpose === 'wishlist-image') return false;
   if (a.revealed_at) return true;
   if (!['assigned', 'preparing', 'revealing'].includes(a.status) || asset.purpose === 'gift-image') return false;
   if (!owner || owner.status !== 'locked') return false;
-  if (asset.purpose === 'wishlist-image') return a.game_mode === 'anonymous-wishlist';
+  if (a.game_mode === 'draw-wishlist' && currentAssignment(a)?.receiver_id === owner.member_id) return true;
   return a.assignments.some(x => x.giver_id === m.id && x.receiver_id === owner.member_id);
 }
 

@@ -2,7 +2,7 @@
 //   1. Colyseus 即時房間（/matchmake 與 WebSocket）
 //   2. HTTP API（/api）
 //   3. 正式版的前端網頁（dist/）
-// 資料存在 DATA_DIR（預設 ./data）裡的 SQLite 檔與圖片資料夾。
+// 持久化資料與私密圖片存於 Supabase；Node 負責身分驗證與玩法規則。
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import express from 'express';
@@ -14,10 +14,13 @@ import { Store } from './store.ts';
 
 const port = Number(process.env.PORT || 2567);
 const host = process.env.HOST || '0.0.0.0';
-const dataDir = resolve(process.env.DATA_DIR || 'data');
 const distDir = resolve(process.env.DIST_DIR || 'dist');
 
-const store = new Store(dataDir);
+if (process.env.NODE_ENV === 'test') {
+  const { assertTestDatabase } = await import('./tests/guard.ts');
+  await assertTestDatabase();
+}
+const store = new Store();
 GiftRoom.store = store;
 
 const server = new Server({
@@ -44,6 +47,7 @@ const server = new Server({
   },
 });
 server.define('gift', GiftRoom).filterBy(['activityId']);
+server.onShutdown(() => store.close());
 
 await server.listen(port, host);
-console.log(`GiftExchange 伺服器已啟動：http://127.0.0.1:${port}（資料：${dataDir}）`);
+console.log(`GiftExchange 伺服器已啟動：http://127.0.0.1:${port}（Supabase）`);

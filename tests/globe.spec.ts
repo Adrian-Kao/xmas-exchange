@@ -76,6 +76,24 @@ test('opaque geometry blocks rear selections and labels', async ({ page }) => {
   }
 });
 
+test('the focused globe toy opens its playable demo and creation wizard',async({page})=>{
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await ready(page);
+  await front(page,'emoji');
+  await page.getByRole('button',{name:'直接試玩'}).click();
+  await expect(page).toHaveURL(/\/demo\?mode=emoji$/);
+  await expect(page.getByRole('dialog',{name:'聖誕任務信'})).toBeVisible();
+  await page.getByRole('button',{name:'收起信件'}).click();
+  await expect(page.getByRole('heading',{name:'Emoji 猜謎'})).toBeVisible();
+  await page.getByRole('button',{name:'用這個玩法建立真的房間'}).click();
+  await expect(page.getByRole('radio',{name:'Emoji 猜謎'})).toBeChecked();
+  await page.getByRole('button',{name:'回到小村落'}).click();
+  await expect(page.locator('.globe-render')).toHaveAttribute('data-status','ready');
+  await front(page,'anonymous-wishlist');
+  await page.getByRole('button',{name:'創建房間'}).click();
+  await expect(page.getByRole('radio',{name:'匿名願望池'})).toBeChecked();
+});
+
 test('drag does not select, continuous turns cross zero, and arrows use the same scene', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' }); await ready(page);
   for (let i = 0; i < 4; i++) await drag(page, 220);

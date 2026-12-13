@@ -5,5 +5,4 @@ export const assignmentService={
   clue:(id:string)=>dto<TargetClue>(rpc('get_my_target_clue',{p_room_id:id})),
   pool:(id:string)=>dto<{items:WishlistItem[]}>(rpc('get_anonymous_wishlist',{p_room_id:id})),
   viewed:(id:string)=>rpc('mark_assignment_viewed',{p_room_id:id}),
-  ready:(id:string,ready:boolean)=>rpc('mark_gift_ready',{p_room_id:id,p_ready:ready}),
 };

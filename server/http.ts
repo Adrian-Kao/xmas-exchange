@@ -1,7 +1,5 @@
 // HTTP 路由：身分、非房間內的函式、圖片上傳／下載。
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import express, { type Request, type Response } from 'express';
 import { Image } from 'imagescript';
 import * as game from './game/logic.ts';
@@ -35,32 +33,32 @@ function sendError(res: Response, code: string) {
 
 export function apiRouter(store: Store) {
   const router = express.Router();
-  const auth = (req: Request): Player | null => {
+  const auth = async (req: Request): Promise<Player | null> => {
     const header = req.headers.authorization;
     return header?.startsWith('Bearer ') ? store.playerByToken(header.slice(7)) : null;
   };
 
   // 建立新的訪客身分：只需要暱稱，回傳的 token 由瀏覽器保存。
-  router.post('/session', express.json({ limit: '4kb' }), (req, res) => {
+  router.post('/session', express.json({ limit: '4kb' }), async (req, res) => {
     try {
       const name = textValue(req.body?.nickname, 1, 50)!;
-      const { player, token } = store.createPlayer(name);
+      const { player, token } = await store.createPlayer(name);
       res.json({ player_id: player.id, display_name: player.display_name, token });
     } catch (error) {
       sendError(res, error instanceof GameError ? error.code : 'INTERNAL_ERROR');
     }
   });
 
-  router.get('/me', (req, res) => {
-    const player = auth(req);
+  router.get('/me', async (req, res) => {
+    const player = await auth(req);
     if (!player) return sendError(res, 'AUTH_EXPIRED');
     res.json({ player_id: player.id, display_name: player.display_name });
   });
 
-  router.post('/rpc/:name', express.json({ limit: '2mb' }), (req, res) => {
-    const player = auth(req);
+  router.post('/rpc/:name', express.json({ limit: '2mb' }), async (req, res) => {
+    const player = await auth(req);
     if (!player) return sendError(res, req.headers.authorization ? 'AUTH_EXPIRED' : 'AUTH_REQUIRED');
-    const result = callRpc(store, player, req.params.name, req.body);
+    const result = await callRpc(store, player, req.params.name, req.body);
     if (result.error) return sendError(res, result.error.code);
     res.json(result);
   });
@@ -68,9 +66,10 @@ export function apiRouter(store: Store) {
   // 上傳圖片：驗證格式、重新編碼（去除 EXIF 等中繼資料），通過才寫入活動。
   const uploads = new Map<string, number[]>();
   router.post('/media', express.raw({ type: Object.keys(MIME_EXT), limit: '5mb' }), async (req, res) => {
-    const player = auth(req);
+    const player = await auth(req);
     if (!player) return sendError(res, 'AUTH_REQUIRED');
-    let file: string | null = null, assetId: string | null = null;
+    let assetId: string | null = null;
+    let uploaded = false;
     try {
       const roomId = uuid(req.query.room), resourceId = uuid(req.query.resource);
       const purpose = req.query.purpose as game.MediaPurpose;
@@ -82,7 +81,7 @@ export function apiRouter(store: Store) {
       if (recent.length >= 30) throw new GameError('RATE_LIMITED');
       uploads.set(player.id, [...recent, Date.now()]);
 
-      const { m } = store.transact(roomId, player, false, tx => game.mediaTarget(tx, purpose, resourceId, expected));
+      const { m } = await store.transact(roomId, player, false, tx => game.mediaTarget(tx, purpose, resourceId, expected));
       const bytes = req.body instanceof Buffer ? new Uint8Array(req.body) : new Uint8Array();
       const limit = purpose === 'drawing' ? 2 * 1024 * 1024 : 5 * 1024 * 1024;
       const mime = sniff(bytes);
@@ -104,14 +103,16 @@ export function apiRouter(store: Store) {
       if (normalized.byteLength > limit) throw new GameError('MEDIA_INVALID');
 
       assetId = randomUUID();
-      file = `${assetId}${MIME_EXT[mime]}`;
-      await writeFile(join(store.mediaDir, file), normalized);
-      store.addMedia({ id: assetId, activity_id: roomId, member_id: m.id, purpose, resource_id: resourceId, mime, file, created_at: new Date().toISOString() });
-      const result = store.transact(roomId, player, true, tx => game.commitMedia(tx, purpose, resourceId, assetId!, expected, { width: clean.width, height: clean.height }));
+      const file = `${assetId}${MIME_EXT[mime]}`;
+      await store.addMedia({ id: assetId, activity_id: roomId, member_id: m.id, purpose, resource_id: resourceId, mime, file, created_at: new Date().toISOString(), status: 'pending', expires_at: new Date(Date.now() + 3600000).toISOString() });
+      await store.uploadMedia(file, normalized, mime);
+      uploaded = true;
+      const result = await store.transact(roomId, player, true, tx => game.commitMedia(tx, purpose, resourceId, assetId!, expected, { width: clean.width, height: clean.height }), { strokes: purpose === 'drawing', mediaId: assetId });
       res.json({ data: { ...result, sha256: createHash('sha256').update(normalized).digest('hex') } });
     } catch (error) {
-      if (assetId) store.removeMedia(assetId);
-      if (file) await unlink(join(store.mediaDir, file)).catch(() => {});
+      // A failed upload response may still complete in Storage. Keep its pending
+      // record until expiry so late objects remain discoverable by cleanup.
+      if (assetId && uploaded) await store.abandonMedia(assetId).catch(() => { console.error('[media] cleanup deferred'); });
       if (error instanceof GameError) return sendError(res, error.code);
       console.error('[media]', error);
       sendError(res, 'INTERNAL_ERROR');
@@ -119,15 +120,15 @@ export function apiRouter(store: Store) {
   });
 
   router.get('/media/:room/:asset', async (req, res) => {
-    const player = auth(req);
+    const player = await auth(req);
     if (!player) return sendError(res, 'AUTH_REQUIRED');
     try {
-      const roomId = uuid(req.params.room), asset = store.media(uuid(req.params.asset));
+      const roomId = uuid(req.params.room), asset = await store.media(uuid(req.params.asset));
       if (!asset || asset.activity_id !== roomId) throw new GameError('ROOM_NOT_FOUND_OR_FORBIDDEN');
-      const allowed = store.transact(roomId, player, false, tx => game.canReadAsset(tx, asset));
+      const allowed = await store.transact(roomId, player, false, tx => game.canReadAsset(tx, asset));
       if (!allowed) throw new GameError('ROOM_NOT_FOUND_OR_FORBIDDEN');
       res.set({ 'Content-Type': asset.mime, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
-      res.send(await readFile(join(store.mediaDir, asset.file)));
+      res.send(await store.downloadMedia(asset.file));
     } catch (error) {
       sendError(res, error instanceof GameError ? error.code : 'INTERNAL_ERROR');
     }

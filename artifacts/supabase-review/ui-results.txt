@@ -1,0 +1,28 @@
+
+> gift-exchange-snow-globe@1.0.0 test:ui
+> node scripts/test-supabase.mjs ui
+
+Starting isolated Supabase test stack (API 56321 / DB 56322)…
+Running ui tests with a fresh database (run 80e5b796-f6d7-40ad-9f4c-7d43e2593c91).
+[WebServer] (node:35484) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] (node:40312) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+Running 8 tests using 1 worker
+
+(node:9856) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+[WebServer] 下午7:33:48 [vite] (client) [console.warn] @colyseus/sdk: 🛑 Network offline. Closing 1 connection(s)
+  ok 1 tests\backend-ui.spec.ts:14:1 › three independent browsers complete keyword room, reconnect, reveal and history (25.6s)
+  ok 2 tests\backend-ui.spec.ts:25:1 › mobile touch canvas, Undo/Redo, autosave, desktop restore, conflict and real PNG (10.7s)
+[WebServer] 下午7:34:07 [vite] (client) [console.warn] @colyseus/sdk: 🛑 Network offline. Closing 1 connection(s)
+[WebServer] ServerError 4002: already disconnected
+  ok 3 tests\backend-ui.spec.ts:32:1 › heaven/hell server result survives reload, host departure and mobile reconnect (4.3s)
+  ok 4 tests\backend-ui.spec.ts:35:1 › identity code restores the same player and events in a fresh browser (3.8s)
+  ok 5 tests\backend-ui.spec.ts:42:73 › zhuyin real forms, private clues, submission and reveal (3.5s)
+  ok 6 tests\backend-ui.spec.ts:42:73 › emoji real forms, private clues, submission and reveal (3.8s)
+  ok 7 tests\backend-ui.spec.ts:42:73 › secret-santa real forms, private clues, submission and reveal (3.4s)
+  ok 8 tests\backend-ui.spec.ts:42:73 › anonymous-wishlist real forms, private clues, submission and reveal (5.1s)
+
+  8 passed (1.8m)

@@ -1,0 +1,23 @@
+{
+  "kind": "review-verification-summary",
+  "date": "2026-12-13",
+  "timezone": "Asia/Taipei",
+  "reviewFindingsFixed": 7,
+  "server": {
+    "passed": 36,
+    "failed": 0,
+    "runId": "bde3d548-c72e-4a7b-96b4-aba1b998db8a"
+  },
+  "ui": {
+    "passed": 8,
+    "failed": 0
+  },
+  "typecheck": "passed",
+  "lint": "passed",
+  "build": "passed",
+  "securityAdvisors": "no findings",
+  "databaseLint": "no schema errors",
+  "homepageSourceChanged": false,
+  "productionDatabaseChanged": false,
+  "pushedToGitHub": false
+}

@@ -24,10 +24,10 @@
 .hero .globe-top-note{top:3px}
 .hero .hero-copy{display:block;position:relative;order:1;width:100%;max-width:560px;padding:0 0 32px;text-align:left}
 .hero .mode-panel{width:100%;max-width:none;margin:0;scroll-margin:24px}
-.room-actions{display:flex;justify-content:center;gap:14px;width:100%;max-width:600px;margin-top:24px;z-index:2}
+.room-actions{display:flex;justify-content:center;gap:14px;width:100%;max-width:740px;margin-top:24px;z-index:2}
 .room-actions .button{flex:1;min-width:0;min-height:52px;padding:14px 24px;border-radius:9px;font-size:15px;letter-spacing:.08em}
-.room-join,.room-demo{background:#fff9e9;color:#3d5746;border:1px solid #ddd5bf;box-shadow:0 5px 15px #54472b0b}
-.room-join:hover,.room-demo:hover{background:#fff3d9}
+.room-return,.room-join,.room-demo{background:#fff9e9;color:#3d5746;border:1px solid #ddd5bf;box-shadow:0 5px 15px #54472b0b}
+.room-return:hover,.room-join:hover,.room-demo:hover{background:#fff3d9}
 .room-create{background:#254d3b;color:#fffaf0;border:1px solid #254d3b;box-shadow:0 5px 15px #254d3b18}
 .room-create:hover{background:#1c3e2e}
 .room-notice{margin:13px 0 0;font-size:12px;color:#687d70;text-align:center}
@@ -46,7 +46,7 @@
   .hero .globe-stage{height:clamp(380px,52svh,460px);margin:18px 0 4px}
   .hero .hero-copy{padding-bottom:28px}
   .hero .globe-top-note{top:3px}
-  .room-actions{width:calc(100% - 40px);max-width:440px;gap:8px;margin-top:24px}
+  .room-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:calc(100% - 40px);max-width:440px;gap:8px;margin-top:24px}
   .room-actions .button{padding:13px 8px;font-size:13px;letter-spacing:0;min-height:50px}
   .view-reset{top:22px;right:16px;min-height:44px}
 }

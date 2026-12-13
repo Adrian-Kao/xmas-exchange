@@ -4,12 +4,14 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client, type Room } from '@colyseus/sdk';
+import { assertTestDatabase } from './guard.ts';
 
 export interface TestServer { base: string; stop(): Promise<void> }
 
 const openRooms: Room[] = [];
 
 export async function startServer(): Promise<TestServer> {
+  await assertTestDatabase();
   const dataDir = mkdtempSync(join(tmpdir(), 'giftexchange-test-'));
   const port = 30000 + Math.floor(Math.random() * 20000);
   const child: ChildProcess = spawn(process.execPath, ['--no-warnings', 'server/index.ts'], {
@@ -20,17 +22,21 @@ export async function startServer(): Promise<TestServer> {
   child.stdout!.on('data', d => { log += d; });
   child.stderr!.on('data', d => { log += d; });
   const base = `http://127.0.0.1:${port}`;
+  let ready = false;
   for (let i = 0; i < 100; i++) {
-    try { if ((await fetch(`${base}/healthz`)).ok) break; } catch { /* 尚未啟動 */ }
+    try { if ((await fetch(`${base}/healthz`)).ok) { ready = true; break; } } catch { /* 尚未啟動 */ }
     if (child.exitCode !== null) throw new Error(`server exited:\n${log}`);
     await new Promise(r => setTimeout(r, 100));
   }
+  if (!ready) { child.kill(); throw new Error(`Server startup timeout: ${log}`); }
   return {
     base,
     async stop() {
       await Promise.all(openRooms.splice(0).map(r => r.leave().catch(() => {})));
-      child.kill();
-      await new Promise(r => child.once('exit', r));
+      if (child.exitCode === null && child.signalCode === null) {
+        const exited = new Promise(r => child.once('exit', r));
+        child.kill(); await exited;
+      }
       rmSync(dataDir, { recursive: true, force: true });
     },
   };
@@ -56,10 +62,10 @@ export async function http(base: string, p: TestPlayer, name: string, args: unkn
   return body.data as any;
 }
 
-export async function connect(base: string, p: TestPlayer, roomId: string) {
+export async function connect(base: string, p: TestPlayer, roomId: string, view?: 'stage') {
   const client = new Client(base);
   client.auth.token = p.token;
-  const room = await client.joinOrCreate('gift', { activityId: roomId });
+  const room = await client.joinOrCreate('gift', { activityId: roomId, view });
   openRooms.push(room);
   const states: any[] = [];
   room.onMessage('state', (s: any) => states.push(s));

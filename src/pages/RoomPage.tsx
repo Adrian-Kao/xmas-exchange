@@ -1,78 +1,161 @@
-import { useCallback,useEffect,useRef,useState } from 'react';
+import { useEffect,useState } from 'react';
 import type { FormEvent } from 'react';
 import { getMode } from '../data/gameModes';
-import { useRoomState } from '../hooks/useRoomState';
+import { useRoomState, useProjectorState } from '../hooks/useRoomState';
 import type { RoomState } from '../types/room.types';
 import { phaseNames } from '../types/room.types';
-import type { Assignment,TargetClue,WishlistItem,DrawResults,GiftLabel,RoomHistory } from '../types/game.types';
+import type { RoomHistory } from '../types/game.types';
 import { roomService } from '../services/room.service';
-import { assignmentService } from '../services/assignment.service';
-import { guessService } from '../services/guess.service';
-import { heavenHellService } from '../services/heavenHell.service';
+import { HeavenHellRoom } from '../components/backend/HeavenHellRoom';
+import { InviteCard } from '../components/backend/InviteCard';
+import { VillageTree } from '../components/backend/VillageTree';
+import { TaskLetter } from '../components/backend/TaskLetter';
+import { exchangeDay, exchangeStart } from '../../shared/ceremony';
+import { RevealStage } from '../components/backend/RevealStage';
+import { ClueTable } from '../components/backend/ClueTable';
 import { revealService } from '../services/reveal.service';
-import { mediaService } from '../services/media.service';
-import { BackendError,json,normalizeError } from '../services/api';
+import { json,normalizeError } from '../services/api';
 import { navigate } from '../lib/navigation';
 import { ErrorMessage } from '../components/backend/Feedback';
-import { MediaImage } from '../components/backend/MediaImage';
 import { WishEditor } from '../components/backend/WishEditor';
 
 type Action=(task:()=>Promise<unknown>)=>Promise<void>;
 function RoomSettings({state,run}:{state:RoomState;run:Action}){
  const[snapshot,setSnapshot]=useState(state.room),[open,setOpen]=useState(false);
- async function save(e:FormEvent<HTMLFormElement>){e.preventDefault();const d=new FormData(e.currentTarget);await run(()=>roomService.update({p_room_id:snapshot.id,p_expected_revision:snapshot.revision,p_patch:json({name:d.get('name'),max_players:Number(d.get('max')),budget_min:d.get('min')?Number(d.get('min')):null,budget_max:d.get('maxBudget')?Number(d.get('maxBudget')):null})}));}
- return <><button className="text-button" onClick={()=>{setSnapshot(state.room);setOpen(!open);}}>房間設定</button>{open&&<form className="be-product" onSubmit={save}><label>活動名稱<input name="name" defaultValue={snapshot.name} maxLength={100} required/></label><div className="be-grid"><label>人數上限<input type="number" name="max" min={state.members.length} max={50} defaultValue={snapshot.max_players}/></label><label>最低預算<input type="number" name="min" min={0} step=".01" defaultValue={snapshot.budget_min??''}/></label><label>最高預算<input type="number" name="maxBudget" min={0} step=".01" defaultValue={snapshot.budget_max??''}/></label></div><p className="be-muted">設定使用版本檢查；若其他人已更新房間，請關閉並重新開啟設定。</p><button className="button">儲存設定</button></form>}</>;
+ async function save(e:FormEvent<HTMLFormElement>){e.preventDefault();const d=new FormData(e.currentTarget);await run(()=>roomService.update({p_room_id:snapshot.id,p_expected_revision:snapshot.revision,p_patch:json({name:d.get('name'),exchange_at:exchangeStart(String(d.get('date'))),max_players:Number(d.get('max')),budget_min:d.get('min')?Number(d.get('min')):null,budget_max:d.get('maxBudget')?Number(d.get('maxBudget')):null})}));}
+ return <><button className="text-button" onClick={()=>{setSnapshot(state.room);setOpen(!open);}}>房間設定</button>{open&&<form className="be-product" onSubmit={save}><label>聖誕樹名稱<input name="name" defaultValue={snapshot.name} maxLength={100} required/></label><div className="be-grid"><label>人數上限<input type="number" name="max" min={state.members.length} max={50} defaultValue={snapshot.max_players}/></label><label>開箱日期（台灣時間）<input type="date" name="date" min={exchangeDay()} defaultValue={snapshot.exchange_at?exchangeDay(snapshot.exchange_at):exchangeDay()} required/></label><label>最低預算<input type="number" name="min" min={0} step=".01" defaultValue={snapshot.budget_min??''}/></label><label>最高預算<input type="number" name="maxBudget" min={0} step=".01" defaultValue={snapshot.budget_max??''}/></label></div><p className="be-muted">樹名會顯示在每位成員的聖誕樹林中。</p><button className="button">儲存設定</button></form>}</>;
 }
-function Clue({clue,roomId}:{clue:TargetClue;roomId:string}){
- if(clue.mode==='zhuyin')return <><p className="be-clue" lang="zh-TW">{clue.symbols.join(' ')}</p>{clue.hint&&<p>提示：{clue.hint}</p>}</>;
- if(clue.mode==='emoji')return <><p className="be-clue">{clue.emojis.join(' ')}</p>{clue.hint&&<p>{clue.hint}</p>}</>;
- if(clue.mode==='keyword')return <p className="be-clue">{clue.keywords.join(' · ')}</p>;
- if(clue.mode==='draw-wishlist')return <MediaImage roomId={roomId} assetId={clue.image_asset_id} alt="收禮者提交的願望畫作"/>;
- if(clue.mode==='secret-santa')return <dl>{[['興趣',clue.interests.join('、')],['喜歡',clue.preferred_categories.join('、')],['避開',clue.avoid_items.join('、')],['備註',clue.note]].map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v||'未填寫'}</dd></div>)}</dl>;
- return <p>請從匿名商品池推理對方的願望，伺服器不會標示哪件商品屬於對方。</p>;
-}
-function AssignmentPanel({state,run}:{state:RoomState;run:Action}){
- const[data,setData]=useState<{assignment:Assignment;clue:TargetClue;items:WishlistItem[]}|null>(null),[error,setError]=useState<Error|null>(null),[epoch,setEpoch]=useState(0);
- useEffect(()=>{let active=true;Promise.all([assignmentService.get(state.room.id),assignmentService.clue(state.room.id),state.room.game_mode==='anonymous-wishlist'?assignmentService.pool(state.room.id):Promise.resolve({items:[]})]).then(([assignment,clue,pool])=>{if(active){setData({assignment,clue,items:pool.items});setError(null);}}).catch(e=>{if(active)setError(normalizeError(e));});return()=>{active=false;};},[state.room.id,state.room.game_mode,state.room.revision,epoch]);
- useEffect(()=>{if(!state.my_progress.assignment_viewed_at)void assignmentService.viewed(state.room.id).catch(()=>{});},[state.room.id,state.my_progress.assignment_viewed_at]);
- async function guess(e:FormEvent<HTMLFormElement>){e.preventDefault();const form=new FormData(e.currentTarget);await run(()=>state.room.game_mode==='anonymous-wishlist'?guessService.submitItem(state.room.id,data?.assignment.guess?.revision||0,String(form.get('item'))):guessService.submitText(state.room.id,data?.assignment.guess?.revision||0,String(form.get('guess'))));setEpoch(n=>n+1);}
- return <section className="be-card"><h2>我的送禮任務</h2>{error&&<ErrorMessage error={error}/>} {!data?<p>正在讀取專屬線索…</p>:<><p>請為 <strong className="be-recipient">{data.assignment.receiver.nickname}</strong> 準備禮物。</p><Clue clue={data.clue} roomId={state.room.id}/>{!['secret-santa'].includes(state.room.game_mode)&&<form key={`${data.assignment.guess?.revision||0}`} onSubmit={guess}><fieldset disabled={state.room.status!=='preparing'}>{state.room.game_mode==='anonymous-wishlist'?<div className="be-pool">{data.items.map(item=><label className="be-product" key={item.id}><input type="radio" name="item" value={item.id} defaultChecked={data.assignment.guess?.wishlist_item_id===item.id} required/><strong>{item.product_name}</strong>{item.image_asset_id&&<MediaImage roomId={state.room.id} assetId={item.image_asset_id} alt={item.product_name}/>}<a href={item.product_url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">查看商品 ↗</a><span>{item.price===null?'':`${item.currency} ${item.price}`}</span><span>{item.description}</span></label>)}</div>:<label>我猜對方想要的禮物<input name="guess" maxLength={200} required defaultValue={data.assignment.guess?.guess_text||''}/></label>}<button className="button primary">{data.assignment.guess?'更新我的猜測':'提交我的猜測'}</button></fieldset></form>}{data.assignment.guess&&<p className="be-muted">猜測已儲存；房主正式揭曉後才會顯示結果。</p>}</>}
- {state.room.status==='preparing'&&<button className="button" onClick={()=>void run(()=>assignmentService.ready(state.room.id,!state.my_progress.gift_ready_at))}>{state.my_progress.gift_ready_at?'取消禮物準備完成':'我的禮物準備好了'}</button>}</section>;
-}
-function HeavenHell({state,run}:{state:RoomState;run:Action}){
- const[result,setResult]=useState<DrawResults|null>(null),[labels,setLabels]=useState<GiftLabel[]>([]),[loaded,setLoaded]=useState(false),[error,setError]=useState<Error|null>(null),[drawing,setDrawing]=useState(false),[animate,setAnimate]=useState(false),[shake,setShake]=useState(false);
- const drawingRef=useRef(false),lastShake=useRef(0);
- useEffect(()=>{let active=true;Promise.all([heavenHellService.result(state.room.id),heavenHellService.labels(state.room.id)]).then(([r,l])=>{if(active){setResult(r);setLabels(l.gifts);setLoaded(true);}}).catch(e=>{if(active)setError(normalizeError(e));});return()=>{active=false;};},[state.room.id,state.room.revision]);
- const draw=useCallback(async()=>{if(drawingRef.current||result||!loaded||state.room.status!=='drawing')return;drawingRef.current=true;setDrawing(true);setError(null);try{const actual=await heavenHellService.draw(state.room.id);setResult(actual);setAnimate(true);setShake(false);}catch(e){setError(normalizeError(e));}finally{drawingRef.current=false;setDrawing(false);}},[result,loaded,state.room.id,state.room.status]);
- useEffect(()=>{if(!shake)return;const motion=(e:DeviceMotionEvent)=>{const a=e.accelerationIncludingGravity;if(!a)return;const magnitude=Math.hypot(a.x||0,a.y||0,a.z||0);if(magnitude>24&&Date.now()-lastShake.current>1800){lastShake.current=Date.now();void draw();}};window.addEventListener('devicemotion',motion);return()=>window.removeEventListener('devicemotion',motion);},[shake,draw]);
- async function enableShake(){try{const api=DeviceMotionEvent as typeof DeviceMotionEvent&{requestPermission?:()=>Promise<string>};if(api.requestPermission&&await api.requestPermission()!=='granted')throw new BackendError('VALIDATION_FAILED');setShake(true);}catch(e){setError(normalizeError(e));}}
- async function upload(g:GiftLabel,file:File){await run(async()=>{await mediaService.uploadPhoto(state.room.id,'gift-image',g.gift_id,null,file);});}
- return <section className="be-card"><h2>天堂與地獄</h2><p>你的實體禮物請分別貼上以下編號。兩種禮物各自獨立抽籤，由伺服器決定結果。</p><div className="be-grid">{labels.map(g=><div key={g.gift_id} className="be-product"><h3>{g.gift_type==='heaven'?'天堂禮物':'地獄禮物'} · {g.label}</h3>{g.image_asset_id&&<MediaImage key={g.image_asset_id} roomId={state.room.id} assetId={g.image_asset_id} alt="我的禮物"/>}{!result&&state.room.status==='drawing'&&<><form onSubmit={e=>{e.preventDefault();const value=new FormData(e.currentTarget).get('description');void run(()=>heavenHellService.update(state.room.id,g.gift_type,String(value||'')));}}><label>私人備註<textarea name="description" maxLength={500} defaultValue={g.description||''}/></label><button className="button">儲存備註</button></form><label>禮物圖片<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{if(e.target.files?.[0])void upload(g,e.target.files[0]);}}/></label></>}</div>)}</div>
- {error&&<ErrorMessage error={error}/>}<div className={`be-draw-stage ${animate?'be-drop':''}`} aria-live="polite">{result?<><div className="be-gift be-heaven"><span>天堂</span><strong>{result.heaven.label}</strong></div><div className="be-gift be-hell"><span>地獄</span><strong>{result.hell.label}</strong></div><p>抽籤已保存，重新整理後仍是同一組編號。</p></>:<><p>{loaded?'搖出你的兩份驚喜':'正在恢復抽籤進度…'}</p><button className="button primary" disabled={!loaded||drawing||state.room.status!=='drawing'} onClick={()=>void draw()}>{drawing?'伺服器正在抽籤…':'搖一搖／抽禮物'}</button>{typeof DeviceMotionEvent!=='undefined'&&<button className="button" disabled={drawing||!loaded} onClick={()=>void enableShake()}>{shake?'已啟用，請輕搖手機':'啟用手機搖一搖'}</button>}</>}</div><p className="be-muted">已抽取 {state.progress.drawn_count}／{state.progress.member_count} 人。動畫僅展示伺服器已儲存的結果。</p></section>;
-}
-function HistoryPanel({state,run}:{state:RoomState;run:Action}){
+function HistoryPanel({state}:{state:RoomState}){
  const[history,setHistory]=useState<RoomHistory|null>(null),[error,setError]=useState<Error|null>(null);
  useEffect(()=>{let active=true;revealService.history(state.room.id).then(h=>{if(active)setHistory(h);}).catch(e=>{if(active)setError(normalizeError(e));});return()=>{active=false;};},[state.room.id,state.room.revision]);
  useEffect(()=>{if(state.room.revealed_at&&!state.my_progress.reveal_viewed_at)void revealService.viewed(state.room.id).catch(()=>{});},[state.room.id,state.room.revealed_at,state.my_progress.reveal_viewed_at]);
- return <section className="be-card"><h2>活動紀錄</h2>{error&&<ErrorMessage error={error}/>} {!history?<p>讀取中…</p>:history.summary_only?<p>這場活動未正式揭曉，因此不顯示配對、答案或商品擁有者。</p>:<><p>正式揭曉於 {new Date(history.revealed_at!).toLocaleString('zh-TW')}</p>{history.assignments?.map(a=><article className="be-product" key={a.assignment_id}><h3>{a.giver.nickname} → {a.receiver.nickname}</h3>{a.wish.answer&&<p>願望答案：{a.wish.answer}</p>}{a.wish.clue.mode!=='secret-santa'&&<Clue roomId={state.room.id} clue={a.wish.clue}/>}<p>送禮者的猜測：{a.guess?.guess_text||history.items?.find(i=>i.id===a.guess?.wishlist_item_id)?.product_name||'未提交'}</p>{a.guess&&<p>猜測結果：{a.guess.is_correct===null?'等待收禮者確認':a.guess.is_correct?'猜中了':'下次再接再厲'}</p>}{a.sender_guess&&<p>收禮者猜的小天使：{state.members.find(m=>m.id===a.sender_guess?.guessed_giver_id)?.nickname} · {a.sender_guess.is_correct?'猜中了':'揭曉新的驚喜'}</p>}{a.guess&&a.receiver.id===state.my_member.id&&['zhuyin','emoji','keyword','draw-wishlist'].includes(state.room.game_mode)&&<div className="be-actions"><button className="button" onClick={()=>void run(()=>revealService.confirm(state.room.id,a.assignment_id,true))}>確認猜中</button><button className="button" onClick={()=>void run(()=>revealService.confirm(state.room.id,a.assignment_id,false))}>確認未猜中</button></div>}</article>)}{history.items?.map(item=><article className="be-product" key={item.id}><h3>{item.owner.nickname} 的願望 · {item.product_name}</h3><a href={item.product_url} target="_blank" rel="noopener noreferrer">商品連結 ↗</a>{item.image_asset_id&&<MediaImage roomId={state.room.id} assetId={item.image_asset_id} alt={item.product_name}/>}</article>)}{history.gifts?.map(g=><article className="be-product" key={g.label}><strong>{g.label}</strong><p>{g.owner.nickname} → {g.recipient.nickname}</p>{g.image_asset_id&&<MediaImage roomId={state.room.id} assetId={g.image_asset_id} alt={g.label}/>}</article>)}<details><summary>活動時間軸</summary><ol>{history.events?.map((event,i)=><li key={i}>{event.type} · {new Date(event.at).toLocaleString('zh-TW')}</li>)}</ol></details></>}</section>;
+ return <section className="be-card"><h2>活動紀錄</h2>
+   {error && <ErrorMessage error={error}/>}
+   {!history ? <p>讀取中…</p> : history.summary_only ? <p>這場活動在完成開箱前結束，配對與願望仍保密。</p> : <>
+     <p>開箱完成於 {new Date(history.revealed_at!).toLocaleString('zh-TW')}</p>
+     {history.assignments?.map(a=><article className="be-product" key={a.assignment_id}>
+       <h3>{a.giver.nickname} → {a.receiver.nickname}</h3>
+       {state.room.game_mode!=='anonymous-wishlist' && a.clue && <ClueTable roomId={state.room.id} clue={a.clue}/>}
+     </article>)}
+     {history.gifts?.map(g=><article className="be-product" key={g.label}>
+       <strong>{g.label}</strong><p>{g.owner.nickname} → {g.recipient.nickname}</p>
+     </article>)}
+     <details><summary>活動時間軸</summary><ol>{history.events?.map((event,i)=><li key={i}>{event.type} · {new Date(event.at).toLocaleString('zh-TW')}</li>)}</ol></details>
+   </>}
+ </section>;
 }
-export function RoomPage({roomId,userId}:{roomId:string;userId:string}){
- const{state,error:loadError,live,refresh}=useRoomState(roomId),[error,setError]=useState<Error|null>(null),[busy,setBusy]=useState(false),[copied,setCopied]=useState(false);
+
+function OpeningDay({state,run,busy}:{state:RoomState;run:Action;busy:boolean}) {
+  const { room, progress } = state;
+  const host = state.my_member.role === 'host';
+  const [today,setToday] = useState(()=>exchangeDay());
+  const day = room.exchange_at ? exchangeDay(room.exchange_at) : today;
+  const ready = room.game_mode !== 'heaven-hell' || progress.drawn_count === progress.member_count;
+  useEffect(()=>{
+    const update = () => setToday(exchangeDay());
+    const timer = setInterval(update,15000);
+    document.addEventListener('visibilitychange',update);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange',update); };
+  },[]);
+  return <section className="be-card opening-day">
+    <div><h2>{day} 開箱</h2>
+      <p>{day < today ? '已錯過開箱日，請房主重新指定日期。' : !ready ? '等大家都搖出兩顆扭蛋。'
+        : day > today ? '開箱當天，由房主開始叫號。' : host ? '開始後，所有人的螢幕會同步顯示第一位送禮人。' : '等房主開始，這裡會同步顯示每位送禮人。'}</p>
+    </div>
+    {host && (day < today ? <form onSubmit={e=>{
+      e.preventDefault();
+      const date = String(new FormData(e.currentTarget).get('date'));
+      void run(()=>revealService.reschedule(room.id,room.revision,exchangeStart(date)));
+    }}><label>新開箱日期（台灣時間）<input type="date" name="date" required min={today} defaultValue={today}/></label>
+      <button className="button" disabled={busy}>更新開箱日</button></form>
+      : <button className="button primary" disabled={busy || day !== today || !ready} onClick={()=>void run(()=>revealService.begin(room.id))}>開始開箱</button>)}
+  </section>;
+}
+
+function Lobby({state,run}:{state:RoomState;run:Action}) {
+  const {room,members,my_member:me} = state;
+  const host = me.role === 'host';
+  const under = members.length < room.max_players;
+  return <>
+    <div className={'village-lobby '+(host?'with-invite':'')}>
+      <VillageTree members={members} me={me.id}/>
+      {host && room.join_code && <InviteCard code={room.join_code}/>}
+    </div>
+    <details className="guest-list"><summary>參加名單（{members.length}）</summary>
+      <ul className="be-members">{members.map(m=><li key={m.id}>
+        <strong>{m.nickname}</strong>{m.role==='host'?'房主':''}{m.id===me.id?'（你）':''}
+        {host && m.id!==me.id && <button className="text-button be-danger" onClick={()=>{
+          if(confirm('將 '+m.nickname+' 移出活動？')) void run(()=>roomService.remove(room.id,m.id));
+        }}>移除</button>}
+      </li>)}</ul>
+    </details>
+    <div className="be-actions">{host ? <button className="button primary" disabled={members.length<2} onClick={()=>{
+      if(confirm('鎖定 '+members.length+' 人名單並開始？開始後無法再加入。')) void run(()=>roomService.lock(room.id,under));
+    }}>鎖定名單並開始</button> : <button className="text-button" onClick={()=>{
+      if(confirm('離開這場尚未開始的活動？')) void run(async()=>{await roomService.leave(room.id);navigate('/events');});
+    }}>離開房間</button>}</div>
+    {host && <RoomSettings state={state} run={run}/>}
+  </>;
+}
+
+function Projector({roomId}:{roomId:string}) {
+ const {state,error,live,refresh}=useProjectorState(roomId);
+ return <div className="projector-view">
+   {error&&<><ErrorMessage error={error}/><button className="button" onClick={()=>void refresh()}>重新連線</button></>}
+   {state?.reveal_stage?<RevealStage mode={state.room.game_mode} roomId={roomId} stage={state.reveal_stage} projection/>
+     :<section className="be-card"><h1>{state?.room.name??'揭曉舞台'}</h1><p>{!state?'讀取舞台中…':state.room.revealed_at?'本場揭曉已完成':
+       ['cancelled','archived'].includes(state.room.status)?'活動已結束':'等候房主開始開箱'}</p></section>}
+   {state&&!live&&<p role="status">舞台正在重新連線…</p>}
+ </div>;
+}
+
+export function RoomPage(props:{roomId:string;userId:string}){
+ return new URLSearchParams(location.search).get('view')==='stage'?<Projector roomId={props.roomId}/>:<PlayerRoom {...props}/>;
+}
+function PlayerRoom({roomId,userId}:{roomId:string;userId:string}){
+ const{state,error:loadError,live,refresh}=useRoomState(roomId),[error,setError]=useState<Error|null>(null),[busy,setBusy]=useState(false);
  const run:Action=async task=>{setBusy(true);setError(null);try{await task();await refresh();}catch(e){setError(normalizeError(e));}finally{setBusy(false);}};
  if(!state)return <section className="be-card">{loadError?<><ErrorMessage error={loadError}/><button className="button" onClick={()=>void refresh()}>重試</button></>:<p role="status">正在讀取活動…</p>}</section>;
- const r=state.room,host=state.my_member.role==='host',ongoing=!['cancelled','completed','archived'].includes(r.status),hasAssignments=r.assigned_at&&r.game_mode!=='heaven-hell';
- async function invite(){try{await navigator.clipboard.writeText(`${location.origin}/join/${r.join_code}`);setCopied(true);}catch{setError(new BackendError('INTERNAL_ERROR'));}}
- return <div className="be-room"><section className="be-card"><p className="be-eyebrow">{getMode(r.game_mode).title} · {phaseNames[r.status]}</p><h1>{r.name}</h1><p>你是 {state.my_member.nickname}{host?'（房主）':''} · {live?'即時同步中':'重新連線中…'} · {state.progress.member_count}／{r.max_players} 人</p>{(r.budget_min!==null||r.budget_max!==null)&&<p>預算 {r.currency} {r.budget_min??0}–{r.budget_max??'不限'}</p>}{r.exchange_at&&<p>交換時間：{new Date(r.exchange_at).toLocaleString('zh-TW')}</p>}
-{loadError&&<ErrorMessage error={loadError}/>} {error&&<ErrorMessage error={error}/>} {busy&&<p role="status">正在儲存活動…</p>}
- <fieldset disabled={busy}>{r.status==='waiting'&&<>{host&&<><p>邀請碼 <strong className="be-code">{r.join_code}</strong></p><button className="button" onClick={()=>void invite()}>{copied?'邀請連結已複製':'複製邀請連結'}</button></>}<ul className="be-members">{state.members.map(m=><li key={m.id}><span>{m.nickname}{m.role==='host'?' · 房主':''}</span><span>{m.is_ready?'已準備':'等待準備'}</span>{host&&m.id!==state.my_member.id&&<button className="text-button" onClick={()=>{if(confirm(`將 ${m.nickname} 移出活動？`))void run(()=>roomService.remove(roomId,m.id));}}>移除</button>}</li>)}</ul><div className="be-actions"><button className="button" onClick={()=>void run(()=>roomService.ready(roomId,!state.my_member.is_ready))}>{state.my_member.is_ready?'取消準備':'我準備好了'}</button>{host?<button className="button primary" disabled={state.members.length<2} onClick={()=>{const under=state.members.length<r.max_players;if(confirm(`鎖定 ${state.members.length} 人名單並開始？${under?'目前尚未滿額，開始後無法再加入。':''}`))void run(()=>roomService.lock(roomId,under));}}>鎖定名單並開始</button>:<button className="text-button" onClick={()=>{if(confirm('離開這場尚未開始的活動？'))void run(async()=>{await roomService.leave(roomId);navigate('/events');});}}>離開房間</button>}</div>{host&&<RoomSettings state={state} run={run}/>}</>}
- {host&&r.status==='collecting'&&<><p>願望已提交 {state.progress.submitted_count}／{state.progress.member_count} 人</p><button className="button primary" onClick={()=>void run(()=>roomService.generate(roomId))}>產生正式匿名配對</button><form onSubmit={e=>{e.preventDefault();const value=String(new FormData(e.currentTarget).get('deadline'));void run(()=>roomService.extend(roomId,new Date(value).toISOString()));}}><label>延長願望截止<input type="datetime-local" name="deadline" required/></label><button className="button">延長截止</button></form></>}
- {host&&r.status==='assigned'&&<button className="button primary" onClick={()=>void run(()=>roomService.prepare(roomId))}>開始準備禮物與猜測</button>}
- {host&&['preparing','drawing'].includes(r.status)&&<><p>禮物準備完成 {state.progress.gift_ready_count}／{state.progress.member_count} 人</p><button className="button primary" onClick={()=>{const incomplete=state.progress.gift_ready_count<state.progress.member_count;if(!incomplete||confirm('尚有成員未標記準備完成，仍開始交換並鎖定願望猜測？'))void run(()=>revealService.begin(roomId,incomplete));}}>開始交換（尚不揭曉答案）</button></>}
- {r.status==='revealing'&&<><p className="be-notice">正在交換禮物，答案與送禮者仍保密。</p><button className="button" onClick={()=>void run(()=>revealService.exchanged(roomId))}>{state.my_progress.exchanged_at?'已記錄收到禮物':'我已收到禮物'}</button>{host&&<button className="button primary" onClick={()=>{if(confirm('正式揭曉全部配對、願望答案與猜測結果？此操作無法收回。'))void run(()=>revealService.reveal(roomId,true));}}>正式揭曉所有結果</button>}</>}
- {host&&ongoing&&<button className="text-button be-danger" onClick={()=>{if(confirm('取消活動？已保存的配對與答案仍會保密。'))void run(()=>roomService.cancel(roomId));}}>取消活動</button>}{host&&['completed','cancelled'].includes(r.status)&&<button className="button" onClick={()=>void run(()=>roomService.archive(roomId))}>封存活動</button>}</fieldset></section>
- {r.status==='collecting'&&r.game_mode!=='heaven-hell'&&<WishEditor state={state} userId={userId} onChange={()=>void refresh()}/>}
- {hasAssignments&&['assigned','preparing','revealing'].includes(r.status)&&<AssignmentPanel state={state} run={run}/>}
- {r.game_mode==='heaven-hell'&&['drawing','revealing'].includes(r.status)&&<HeavenHell state={state} run={run}/>}
- {r.game_mode!=='heaven-hell'&&r.settings.allow_sender_guess&&['preparing','revealing'].includes(r.status)&&<section className="be-card"><h2>猜猜我的小天使</h2><form key={state.my_sender_guess?.guessed_giver_id||'none'} onSubmit={e=>{e.preventDefault();void run(()=>guessService.sender(roomId,String(new FormData(e.currentTarget).get('sender'))));}}><label>我猜送禮給我的是<select name="sender" required defaultValue={state.my_sender_guess?.guessed_giver_id||''}><option value="" disabled>選擇一位朋友</option>{state.members.filter(m=>m.id!==state.my_member.id).map(m=><option key={m.id} value={m.id}>{m.nickname}</option>)}</select></label><button className="button" disabled={busy}>儲存小天使猜測</button></form><p className="be-muted">{state.my_sender_guess?'已儲存，正式揭曉前不顯示對錯。':'只有你能看見自己提交的猜測。'}</p></section>}
- {['completed','cancelled','archived'].includes(r.status)&&<HistoryPanel state={state} run={run}/>}</div>;
+ const {room:r,my_member:me,progress,reveal_stage:stage}=state;
+ const host=me.role==='host';
+ const ongoing=!['cancelled','completed','archived'].includes(r.status);
+ const receiving=!stage && ['assigned','preparing','drawing','revealing'].includes(r.status);
+ return <div className="be-room">
+   <section className="be-card room-intro">
+     <p className="be-eyebrow">{getMode(r.game_mode).title} · {phaseNames[r.status]}</p>
+     <h1>{r.name}</h1>
+     <p>你是 {me.nickname}{host?'（房主）':''} · {live?'即時同步中':'重新連線中…'} · {progress.member_count}／{r.max_players} 人</p>
+     {!stage && (r.budget_min!==null || r.budget_max!==null) && <p>預算 {r.currency} {r.budget_min??0}–{r.budget_max??'不限'}</p>}
+     {!receiving && !stage && r.exchange_at && <p>開箱日期 {exchangeDay(r.exchange_at)}（台灣時間）</p>}
+     {loadError && <ErrorMessage error={loadError}/>}
+     {error && <ErrorMessage error={error}/>}
+     {r.status==='waiting' && <fieldset disabled={busy}><Lobby state={state} run={run}/></fieldset>}
+   </section>
+   {r.status==='collecting' && <>
+     <WishEditor state={state} userId={userId} onChange={()=>void refresh()}/>
+     <section className="be-card"><p>已收到線索 {progress.submitted_count}／{progress.member_count} 人</p>
+       {host && <fieldset disabled={busy}>
+         <button className="button primary" disabled={progress.submitted_count!==progress.member_count} onClick={()=>void run(()=>roomService.generate(roomId))}>寄出任務信</button>
+         {r.wish_deadline && <details><summary>調整線索截止時間</summary>
+           <form onSubmit={e=>{e.preventDefault();const value=String(new FormData(e.currentTarget).get('deadline'));void run(()=>roomService.extend(roomId,new Date(value).toISOString()));}}>
+             <label>延長線索截止<input type="datetime-local" name="deadline" required/></label>
+             <button className="button">延長截止</button>
+           </form></details>}
+       </fieldset>}
+     </section>
+   </>}
+   {r.game_mode!=='heaven-hell' && (receiving || !!r.assigned_at) &&
+     <TaskLetter active={receiving} roomId={roomId} nickname={me.nickname} read={!!state.my_progress.assignment_viewed_at}/>}
+   {receiving && <>
+     {r.game_mode==='heaven-hell' && <HeavenHellRoom state={state} refresh={refresh}/>}
+     <OpeningDay state={state} busy={busy} run={run}/>
+   </>}
+   {stage && <RevealStage mode={r.game_mode} roomId={roomId} stage={stage} busy={busy}
+     onNext={host?()=>void run(()=>revealService.advance(roomId,stage.cursor)):undefined}/>}
+   {!ongoing && <HistoryPanel state={state}/>}
+   {host && ongoing && <button className="text-button be-danger" disabled={busy} onClick={()=>{
+     if(confirm('取消活動並關閉開箱畫面？')) void run(()=>roomService.cancel(roomId));
+   }}>取消活動</button>}
+   {host && ['completed','cancelled'].includes(r.status) && <button className="button" disabled={busy} onClick={()=>void run(()=>roomService.archive(roomId))}>封存活動</button>}
+ </div>;
 }

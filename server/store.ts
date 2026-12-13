@@ -1,192 +1,157 @@
-// 資料保存：SQLite（Node 內建 node:sqlite），一個檔案搞定，不需要 Docker 或資料庫服務。
-// 活動整份存成 JSON；記憶體快取目前用到的活動。Node 單執行緒 + 同步寫入，不會有同時寫入的競態。
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import type { Tx } from './game/logic.ts';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { isActiveStatus, type Tx } from './game/logic.ts';
 import { fail, type Activity, type Player, type StrokeDocument } from './game/types.ts';
+import type { Database, Json } from './database.types.ts';
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const EMPTY_STROKES: StrokeDocument = { version: 1, strokes: [] };
+const MEDIA_BUCKET = process.env.SUPABASE_MEDIA_BUCKET || 'media';
 
-export interface MediaRecord { id: string; activity_id: string; member_id: string; purpose: 'drawing' | 'wishlist-image' | 'gift-image'; resource_id: string; mime: string; file: string; created_at: string }
-
+export interface MediaRecord { id: string; activity_id: string; member_id: string; purpose: 'drawing' | 'wishlist-image' | 'gift-image'; resource_id: string; mime: string; file: string; created_at: string; status?: 'pending' | 'committed' | 'abandoned'; expires_at?: string | null }
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
+type RoomPage = { rooms: (Pick<Activity, 'id' | 'name' | 'game_mode' | 'status' | 'created_at' | 'revealed_at'> & { role: 'host' | 'member'; nickname: string })[]; next_cursor: string | null };
 
 export class Store {
-  readonly dataDir: string;
-  readonly mediaDir: string;
-  private db: DatabaseSync;
-  private cache = new Map<string, Activity>();
+  readonly supabase: SupabaseClient<Database>;
   private listeners = new Map<string, Set<() => void>>();
+  private queues = new Map<string, Promise<void>>();
+  private observed = new Map<string, number>();
+  private poller: ReturnType<typeof setInterval>;
+  private polling = false;
 
-  constructor(dataDir: string) {
-    this.dataDir = dataDir;
-    this.mediaDir = join(dataDir, 'media');
-    mkdirSync(this.mediaDir, { recursive: true });
-    this.db = new DatabaseSync(join(dataDir, 'giftexchange.db'));
-    this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      CREATE TABLE IF NOT EXISTS players (id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL, created_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS activities (id TEXT PRIMARY KEY, join_code TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS memberships (activity_id TEXT NOT NULL, player_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (activity_id, player_id));
-      CREATE INDEX IF NOT EXISTS memberships_player ON memberships(player_id, created_at DESC, activity_id DESC);
-      CREATE TABLE IF NOT EXISTS strokes (drawing_id TEXT PRIMARY KEY, activity_id TEXT NOT NULL, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, activity_id TEXT NOT NULL, member_id TEXT NOT NULL, purpose TEXT NOT NULL, resource_id TEXT NOT NULL, mime TEXT NOT NULL, file TEXT NOT NULL, created_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS request_keys (player_id TEXT NOT NULL, request_id TEXT NOT NULL, fingerprint TEXT NOT NULL, activity_id TEXT NOT NULL, PRIMARY KEY (player_id, request_id));
-    `);
+  constructor() {
+    const url = process.env.SUPABASE_URL;
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
+    if (!url || !key) throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required');
+    this.supabase = createClient<Database>(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+    this.poller = setInterval(() => { void this.pollChanges(); }, 750);
+    this.poller.unref();
   }
 
-  close() { this.db.close(); }
-
-  // ---------- 玩家身分 ----------
-
-  createPlayer(displayName: string): { player: Player; token: string } {
+  async close() { clearInterval(this.poller); this.listeners.clear(); }
+  private async pollChanges() {
+    if (this.polling || !this.listeners.size) return;
+    this.polling = true;
+    try {
+      const { data, error } = await this.supabase.from('activities').select('id, lock_version').in('id', [...this.listeners.keys()]);
+      if (error) throw error;
+      for (const row of data ?? []) {
+        if (this.observed.get(row.id) !== row.lock_version) {
+          this.observed.set(row.id, row.lock_version); this.emit(row.id);
+        }
+      }
+    } catch { console.error('[store] version polling failed; will retry'); }
+    finally { this.polling = false; }
+  }
+  async createPlayer(displayName: string): Promise<{ player: Player; token: string }> {
     const player = { id: randomUUID(), display_name: displayName };
     const token = randomBytes(32).toString('base64url');
-    this.db.prepare('INSERT INTO players (id, token_hash, display_name, created_at) VALUES (?, ?, ?, ?)').run(player.id, hashToken(token), displayName, new Date().toISOString());
+    const { error } = await this.supabase.from('players').insert({ id: player.id, token_hash: hashToken(token), display_name: displayName, created_at: new Date().toISOString() });
+    if (error) throw error;
     return { player, token };
   }
-
-  playerByToken(token: unknown): Player | null {
+  async playerByToken(token: unknown): Promise<Player | null> {
     if (typeof token !== 'string' || token.length < 20 || token.length > 100) return null;
-    const row = this.db.prepare('SELECT id, display_name FROM players WHERE token_hash = ?').get(hashToken(token)) as Player | undefined;
-    return row ? { id: row.id, display_name: row.display_name } : null;
+    const { data, error } = await this.supabase.from('players').select('id, display_name').eq('token_hash', hashToken(token)).maybeSingle();
+    if (error) throw error;
+    return data ? { id: data.id, display_name: data.display_name } : null;
   }
-
-  // ---------- 活動 ----------
-
-  private load(id: string): Activity | null {
-    const cached = this.cache.get(id);
-    if (cached) return cached;
-    const row = this.db.prepare('SELECT data FROM activities WHERE id = ?').get(id) as { data: string } | undefined;
-    if (!row) return null;
-    const activity = JSON.parse(row.data) as Activity;
-    this.cache.set(id, activity);
-    return activity;
+  private async load(id: string): Promise<Activity | null> {
+    const { data, error } = await this.supabase.from('activities').select('data').eq('id', id).maybeSingle();
+    if (error) throw error; if (!data) return null;
+    return data.data as unknown as Activity;
   }
-
-  hasActivity(id: string) { return this.load(id) !== null; }
-
-  activityIdByCode(code: string): string | null {
-    const row = this.db.prepare('SELECT id FROM activities WHERE join_code = ?').get(code) as { id: string } | undefined;
-    return row?.id ?? null;
+  async hasActivity(id: string) { return (await this.load(id)) !== null; }
+  async activityIdByCode(code: string): Promise<string | null> {
+    const { data, error } = await this.supabase.from('activities').select('id').eq('join_code', code).maybeSingle();
+    if (error) throw error; return data?.id ?? null;
   }
-
-  newJoinCode(): string {
-    for (let attempt = 0; attempt < 20; attempt++) {
-      let code = '';
-      for (let i = 0; i < 8; i++) code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
-      if (!this.activityIdByCode(code)) return code;
-    }
+  async newJoinCode(): Promise<string> {
+    for (let attempt = 0; attempt < 20; attempt++) { let code = ''; for (let i = 0; i < 8; i++) code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]; if (!(await this.activityIdByCode(code))) return code; }
     return fail('INTERNAL_ERROR');
   }
-
-  private write(a: Activity, strokes: Map<string, StrokeDocument>, insert: boolean) {
-    const now = new Date().toISOString(), data = JSON.stringify(a);
-    this.db.exec('BEGIN');
+  async insertActivity(a: Activity, playerId: string, requestId: string, fingerprint: string): Promise<string> {
+    const { data, error } = await this.supabase.rpc('backend_create_activity', { p_data: a as unknown as Json, p_player_id: playerId, p_request_id: requestId, p_fingerprint: fingerprint });
+    if (error?.message === 'REQUEST_MISMATCH') fail('VALIDATION_FAILED');
+    if (error) throw error;
+    return data as string;
+  }
+  async requestKey(playerId: string, requestId: string) { const { data, error } = await this.supabase.from('request_keys').select('fingerprint, activity_id').eq('player_id', playerId).eq('request_id', requestId).maybeSingle(); if (error) throw error; return data ?? undefined; }
+  async transact<T>(activityId: string, player: Player, write: boolean, fn: (tx: Tx) => T, options: { strokes?: boolean; mediaId?: string } = {}): Promise<T> {
+    // Serialize local writers; PostgreSQL CAS protects against other Node processes.
+    const previous = this.queues.get(activityId) ?? Promise.resolve();
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const queued = previous.then(() => gate);
+    if (write) { this.queues.set(activityId, queued); await previous; }
     try {
-      if (insert) this.db.prepare('INSERT INTO activities (id, join_code, created_at, data, updated_at) VALUES (?, ?, ?, ?, ?)').run(a.id, a.join_code, a.created_at, data, now);
-      else this.db.prepare('UPDATE activities SET data = ?, updated_at = ? WHERE id = ?').run(data, now, a.id);
-      this.db.prepare('DELETE FROM memberships WHERE activity_id = ?').run(a.id);
-      const add = this.db.prepare('INSERT INTO memberships (activity_id, player_id, created_at) VALUES (?, ?, ?)');
-      for (const m of a.members) if (m.status === 'active') add.run(a.id, m.player_id, a.created_at);
-      const saveStrokes = this.db.prepare('INSERT INTO strokes (drawing_id, activity_id, data) VALUES (?, ?, ?) ON CONFLICT(drawing_id) DO UPDATE SET data = excluded.data');
-      for (const [drawingId, doc] of strokes) saveStrokes.run(drawingId, a.id, JSON.stringify(doc));
-      this.db.exec('COMMIT');
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
-    this.cache.set(a.id, a);
-  }
-
-  insertActivity(a: Activity, playerId: string, requestId: string, fingerprint: string) {
-    this.write(a, new Map(), true);
-    this.db.prepare('INSERT INTO request_keys (player_id, request_id, fingerprint, activity_id) VALUES (?, ?, ?, ?)').run(playerId, requestId, fingerprint, a.id);
-  }
-
-  requestKey(playerId: string, requestId: string) {
-    return this.db.prepare('SELECT fingerprint, activity_id FROM request_keys WHERE player_id = ? AND request_id = ?').get(playerId, requestId) as { fingerprint: string; activity_id: string } | undefined;
-  }
-
-  private strokesFor(drawingId: string): StrokeDocument {
-    const row = this.db.prepare('SELECT data FROM strokes WHERE drawing_id = ?').get(drawingId) as { data: string } | undefined;
-    return row ? JSON.parse(row.data) as StrokeDocument : EMPTY_STROKES;
-  }
-
-  /**
-   * 在一個活動上執行一個操作。寫入操作先在副本上改，成功才整份寫回；
-   * 中途失敗就丟掉副本，等同資料庫交易回滾。版本變動時通知連線中的 Colyseus 房間。
-   */
-  transact<T>(activityId: string, player: Player, write: boolean, fn: (tx: Tx) => T): T {
-    const current = this.load(activityId);
-    if (!current) fail('ROOM_NOT_FOUND_OR_FORBIDDEN');
-    const a = write ? structuredClone(current) : current;
-    const pending = new Map<string, StrokeDocument>();
-    const tx: Tx = {
-      player, a, now: new Date().toISOString(),
-      getStrokes: id => pending.get(id) ?? this.strokesFor(id),
-      setStrokes: (id, doc) => { pending.set(id, doc); },
-    };
-    const result = fn(tx);
-    if (write) {
-      this.write(a, pending, false);
-      if (a.revision !== current.revision) this.emit(a.id);
-    }
-    return result;
-  }
-
-  listRooms(playerId: string, filter: 'all' | 'active' | 'history', cursor: string | null, limit: number) {
-    const rows = this.db.prepare('SELECT activity_id FROM memberships WHERE player_id = ? ORDER BY created_at DESC, activity_id DESC').all(playerId) as { activity_id: string }[];
-    const result = [];
-    let skipping = cursor !== null;
-    for (const { activity_id } of rows) {
-      if (skipping) { if (activity_id === cursor) skipping = false; continue; }
-      const a = this.load(activity_id)!;
-      const m = a.members.find(x => x.player_id === playerId && x.status === 'active');
-      if (!m) continue;
-      const active = ['waiting', 'collecting', 'drawing', 'assigned', 'preparing', 'revealing'].includes(a.status);
-      if (filter === 'active' && !active) continue;
-      if (filter === 'history' && active) continue;
-      result.push({ id: a.id, name: a.name, game_mode: a.game_mode, status: a.status, role: m.role, nickname: m.nickname, created_at: a.created_at, revealed_at: a.revealed_at });
-      if (result.length === limit) break;
-    }
-    return { rooms: result, next_cursor: result.length === limit ? result[result.length - 1].id : null };
-  }
-
-  // ---------- 圖片 ----------
-
-  addMedia(record: MediaRecord) {
-    this.db.prepare('INSERT INTO media (id, activity_id, member_id, purpose, resource_id, mime, file, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(record.id, record.activity_id, record.member_id, record.purpose, record.resource_id, record.mime, record.file, record.created_at);
-  }
-
-  removeMedia(id: string) { this.db.prepare('DELETE FROM media WHERE id = ?').run(id); }
-
-  media(id: string): MediaRecord | null {
-    return (this.db.prepare('SELECT * FROM media WHERE id = ?').get(id) as unknown as MediaRecord | undefined) ?? null;
-  }
-
-  recentUploads(playerId: string, sinceIso: string): number {
-    // member_id 是活動內的成員 ID；用 memberships 對回玩家。
-    const rows = this.db.prepare('SELECT activity_id, member_id FROM media WHERE created_at > ?').all(sinceIso) as { activity_id: string; member_id: string }[];
-    return rows.filter(r => this.load(r.activity_id)?.members.some(m => m.id === r.member_id && m.player_id === playerId)).length;
-  }
-
-  // ---------- 即時通知 ----------
-
-  onChange(activityId: string, listener: () => void) {
-    let set = this.listeners.get(activityId);
-    if (!set) this.listeners.set(activityId, set = new Set());
-    set.add(listener);
-    return () => { set.delete(listener); if (!set.size) this.listeners.delete(activityId); };
-  }
-
-  private emit(activityId: string) {
-    for (const listener of this.listeners.get(activityId) ?? []) {
-      try { listener(); } catch (error) { console.error(error); }
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const { data, error } = await this.supabase.rpc('backend_read_activity', { p_id: activityId, p_include_strokes: options.strokes ?? false });
+        if (error) throw error;
+        if (!data) fail('ROOM_NOT_FOUND_OR_FORBIDDEN');
+        const snapshot = data as unknown as { activity: Activity; lock_version: number; strokes: Record<string, StrokeDocument> };
+        const a = snapshot.activity, pending: Record<string, StrokeDocument> = {};
+        const tx: Tx = { player, a, now: new Date().toISOString(),
+          getStrokes: id => pending[id] ?? snapshot.strokes[id] ?? EMPTY_STROKES,
+          setStrokes: (id, doc) => { pending[id] = doc; } };
+        // Callback must remain synchronous and side-effect free: a CAS retry re-evaluates all rules.
+        const result = fn(tx);
+        if (!write) return result;
+        const committed = await this.supabase.rpc('backend_commit_activity', { p_id: activityId,
+          p_expected_version: snapshot.lock_version, p_data: a as unknown as Json, p_strokes: pending as unknown as Json,
+          ...(options.mediaId ? { p_media_id: options.mediaId } : {}) });
+        if (committed.error) throw committed.error;
+        if (committed.data) { this.emit(activityId); return result; }
+        await new Promise(resolve => setTimeout(resolve, 5 + randomInt(20)));
+      }
+      return fail('REVISION_CONFLICT');
+    } finally {
+      release();
+      if (write && this.queues.get(activityId) === queued) this.queues.delete(activityId);
     }
   }
+  async listRooms(playerId: string, filter: 'all' | 'active' | 'history', cursor: string | null, limit: number) {
+    const { data, error } = await this.supabase.rpc('backend_list_rooms', { p_player_id: playerId,
+      p_filter: filter, p_limit: limit, ...(cursor ? { p_cursor: cursor } : {}) });
+    if (error) throw error;
+    return data as unknown as RoomPage;
+  }
+  // Only fetch rosters for the authenticated player's page. A person may have
+  // left between the two reads, so re-check membership before showing names.
+  async forest(playerId: string, cursor: string | null, limit: number) {
+    const page = await this.listRooms(playerId, 'active', cursor, limit);
+    if (!page.rooms.length) return page;
+    const { data, error } = await this.supabase.from('activities')
+      .select('id, members:data->members, status:data->>status, name:data->>name')
+      .in('id', page.rooms.map(r => r.id));
+    if (error) throw error;
+    const rows = new Map(data.map(row => [row.id, row]));
+    const rooms = page.rooms.flatMap(room => {
+      const row = rows.get(room.id);
+      if (!row || !row.status || !isActiveStatus(row.status) || !Array.isArray(row.members)) return [];
+      const members = (row.members as unknown as Activity['members']).filter(m => m.status === 'active');
+      if (!members.some(m => m.player_id === playerId)) return [];
+      return [{ ...room, name: row.name ?? room.name, status: row.status, ornaments: members.map(m => m.nickname) }];
+    });
+    return { rooms, next_cursor: page.next_cursor };
+  }
+
+  async addMedia(record: MediaRecord) { const { error } = await this.supabase.from('media').insert(record); if (error) throw error; }
+  async abandonMedia(id: string, expiredOnly = false) {
+    const { data: path, error } = await this.supabase.rpc('backend_abandon_media', { p_id: id, p_expired_only: expiredOnly });
+    if (error) throw error;
+    if (!path) return false;
+    await this.deleteMedia(path as string);
+    const result = await this.supabase.from('media').delete().eq('id', id).eq('status', 'abandoned');
+    if (result.error) throw result.error;
+    return true;
+  }
+  async media(id: string): Promise<MediaRecord | null> { const { data, error } = await this.supabase.from('media').select('*').eq('id', id).eq('status', 'committed').maybeSingle(); if (error) throw error; return data as MediaRecord | null; }
+  async recentUploads(playerId: string, sinceIso: string): Promise<number> { const { data: rows, error } = await this.supabase.from('media').select('activity_id, member_id').gt('created_at', sinceIso); if (error) throw error; let count = 0; for (const row of rows ?? []) { const a = await this.load(row.activity_id); if (a?.members.some(m => m.id === row.member_id && m.player_id === playerId)) count++; } return count; }
+  async uploadMedia(path: string, bytes: Uint8Array, contentType: string) { const { error } = await this.supabase.storage.from(MEDIA_BUCKET).upload(path, bytes, { contentType, upsert: false }); if (error) throw error; }
+  async downloadMedia(path: string) { const { data, error } = await this.supabase.storage.from(MEDIA_BUCKET).download(path); if (error) throw error; return new Uint8Array(await data.arrayBuffer()); }
+  async deleteMedia(path: string) { const { error } = await this.supabase.storage.from(MEDIA_BUCKET).remove([path]); if (error) throw error; }
+  onChange(activityId: string, listener: () => void) { let set = this.listeners.get(activityId); if (!set) this.listeners.set(activityId, set = new Set()); set.add(listener); return () => { set!.delete(listener); if (!set!.size) { this.listeners.delete(activityId); this.observed.delete(activityId); } }; }
+  private emit(activityId: string) { for (const listener of this.listeners.get(activityId) ?? []) { try { listener(); } catch (error) { console.error(error); } } }
 }

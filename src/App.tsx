@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Gift, Snowflake, MoveHorizontal, X, List, CircleHelp, MousePointer2, Paintbrush, Mail, Search, Smile, Blocks, HeartHandshake, LogIn, Plus, History, Play } from 'lucide-react';
+import { Gift, Snowflake, MoveHorizontal, X, List, CircleHelp, MousePointer2, Paintbrush, Mail, Search, Smile, Blocks, HeartHandshake, LogIn, Plus, History, Play, DoorOpen } from 'lucide-react';
 import { gameModes, type GameModeId } from './data/gameModes';
 import { SnowGlobeCanvas, type GlobeCommands } from './scene/SnowGlobeCanvas';
 import { navigate } from './lib/navigation';
@@ -63,6 +63,7 @@ export function App() {
         </div>
         <div className="room-actions" role="group" aria-label="房間操作">
           <button className="button room-demo" onClick={() => navigate(`/demo?mode=${preferredMode}`)}><Play size={18} />直接試玩</button>
+          <button className="button room-return" onClick={() => navigate('/rooms')}><DoorOpen size={18} />回到房間</button>
           <button className="button room-join" onClick={() => navigate('/join')}><LogIn size={18} />加入房間</button>
           <button className="button room-create" onClick={() => navigate(`/create?mode=${preferredMode}`)}><Plus size={19} />創建房間</button>
         </div>

@@ -1,4 +1,5 @@
 import type { GameModeId } from '../data/gameModes';
+import type { CapsuleState, RevealStageState } from './game.types';
 export type RoomStatus = 'waiting'|'collecting'|'drawing'|'assigned'|'preparing'|'revealing'|'completed'|'archived'|'cancelled';
 export interface Member { id: string; nickname: string; role: 'host'|'member'; is_ready: boolean }
 export interface Progress { wish_submitted_at: string|null; assignment_viewed_at: string|null; guess_submitted_at: string|null; gift_ready_at: string|null; exchanged_at: string|null; reveal_viewed_at: string|null }
@@ -11,11 +12,16 @@ export interface Room {
 }
 export interface RoomState {
   room: Room; my_member: Member; members: Member[]; my_progress: Progress;
+  my_capsules: CapsuleState | null; reveal_stage: RevealStageState | null;
   progress: { member_count: number; submitted_count: number; drawn_count: number; gift_ready_count: number; exchanged_count: number };
-  my_sender_guess: { guessed_giver_id: string; is_correct: boolean|null }|null;
   permissions: { can_submit_wish: boolean; can_draw: boolean; can_reveal: boolean; can_manage: boolean };
 }
 export interface RoomSummary { id: string; name: string; game_mode: GameModeId; status: RoomStatus; role: 'host'|'member'; nickname: string; created_at: string; revealed_at: string|null }
+export interface ProjectorState {
+  room: Pick<Room,'id'|'name'|'status'|'revision'|'game_mode'|'revealed_at'>;
+  reveal_stage: RevealStageState | null;
+}
+export interface ForestRoom extends RoomSummary { ornaments: string[] }
 export interface RoomList { rooms: RoomSummary[]; next_cursor: string|null }
 export interface RoomEntry { room_id: string; join_code?: string; my_member_id: string }
-export const phaseNames: Record<RoomStatus,string> = { waiting:'等待加入',collecting:'收集願望',drawing:'抽禮物',assigned:'配對完成',preparing:'準備禮物',revealing:'交換與猜送禮者',completed:'已揭曉',archived:'已封存',cancelled:'已取消' };
+export const phaseNames: Record<RoomStatus,string> = { waiting:'等待加入',collecting:'收集線索',drawing:'搖出扭蛋',assigned:'任務信已送達',preparing:'任務信已送達',revealing:'開箱中',completed:'已揭曉',archived:'已封存',cancelled:'已取消' };
