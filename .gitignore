@@ -3,10 +3,12 @@ dist/
 test-results/
 playwright-report/
 .context/
+.vercel/
 *.local
 .env
 .env.*
 !.env.example
+!.env.test.example
 data/
 *.tsbuildinfo
 markdowns/

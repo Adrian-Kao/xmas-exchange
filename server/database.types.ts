@@ -1,10 +1,22 @@
-// Generated from local migrations using Supabase CLI 3.4.0. Excludes the test-only API guard.
+// Public migration types, including private room notification grants. Excludes test-only RPCs.
 export type Json = string | number | boolean | null | {
     [key: string]: Json | undefined;
 } | Json[];
 export type Database = {
     "public": {
         Tables: {
+            "room_listeners": {
+                Row: { activity_id: string; player_id: string; auth_id: string; expires_at: string };
+                Insert: { activity_id: string; player_id: string; auth_id: string; expires_at?: string };
+                Update: { activity_id?: string; player_id?: string; auth_id?: string; expires_at?: string };
+                Relationships: [{
+                    foreignKeyName: "room_listeners_activity_id_player_id_fkey";
+                    columns: ["activity_id", "player_id"];
+                    isOneToOne: false;
+                    referencedRelation: "memberships";
+                    referencedColumns: ["activity_id", "player_id"];
+                }];
+            };
             "activities": {
                 Row: {
                     "created_at": string;
@@ -249,6 +261,10 @@ export type Database = {
             [_ in never]: never;
         };
         Functions: {
+            "backend_take_slot": {
+                Args: { p_player_id: string; p_action: string };
+                Returns: boolean;
+            };
             "backend_abandon_media": {
                 Args: {
                     "p_expired_only"?: boolean;

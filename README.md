@@ -33,28 +33,18 @@ npm run benchmark -- --url=http://127.0.0.1:4177 --out=artifacts/rotation-optimi
 
 ## 啟動
 
-需要 Node.js 22.18 以上（本機使用 24）、Docker Desktop，以及本機 Supabase。完整設定與舊資料匯入見 [SUPABASE_MIGRATION.md](SUPABASE_MIGRATION.md)。
+正式環境只用 Vercel 和 Supabase。Vercel 提供 Vite 網頁與同源 HTTP 函式。Supabase 管理 PostgreSQL、私密 Storage、裝置匿名登入與 Realtime 私有頻道。無需常駐遊戲伺服器。
+
+第一次設定或從舊版升級請閱讀 [BACKEND_SETUP.md](BACKEND_SETUP.md)。既有專案如果已套用前三份 migration，只需新增 [private_room_signals](supabase/migrations/20261214052747_private_room_signals.sql)，在 Supabase 開啟匿名登入，並設定同一個專案的瀏覽器公開金鑰。
 
 ```sh
-npm install
-npm run supabase:start
-# 複製 .env.example 為 .env.local，填入本機 URL 與 server-only key
-# npx supabase status 可查閱本機資訊；不要把 secret key 放進 VITE_*。
+npm ci
+# 按 .env.example 設定 .env.local，保留原有伺服器金鑰
+npm run supabase:check
 npm run dev
 ```
 
-`npm run dev` 會同時啟動遊戲伺服器（http://127.0.0.1:2567）與前端（http://127.0.0.1:5173/），打開 5173 即可使用。按 Ctrl+C 一起關閉。
-
-正式模式（一個程式同時提供網頁、API 與即時房間）：
-
-```sh
-npm run build
-npm start          # http://127.0.0.1:2567
-```
-
-開發 Supabase 專案為 `xmas-codex-dev-supabase`，API 使用 55321、資料庫使用 55322、Studio 使用 55323，與原有 543xx 專案分開。房間、身分碼雜湊、筆畫與歷史存於 PostgreSQL，圖片存於私密 Storage bucket。`data/` 只供舊 SQLite 匯入，不再是執行時資料來源；刪除它不會清空 Supabase。
-
-只開發 3D 首頁可用 `npm run dev:web`，不需要啟動後端。既有 Supabase 資料庫升級請使用 `npx supabase migration up`，不要用 `db reset`。本次修改不會自動操作遠端專案。
+本機使用 Node.js 22.18 以上。開啟 http://127.0.0.1:5173，由本機 2567 埠模擬雲端 API。只看水晶球和試玩可用 `npm run dev:web`。執行 `npm run build` 再 `npm start` 可在 2567 預覽正式網頁。Vercel 不需要執行 `npm start`。
 
 ## 回房、任務信與開箱
 
@@ -78,44 +68,36 @@ npm start          # http://127.0.0.1:2567
 
 | 部分 | 做法 |
 |---|---|
-| 即時房間 | [Colyseus](https://colyseus.io) 0.18：一個活動對應一個房間；依成員權限產生個人狀態，跨 Node 程序的變動由版本輪詢同步 |
-| HTTP | Express：建立身分、建立／加入活動、我的活動列表、圖片上傳與下載 |
-| 資料 | Supabase PostgreSQL；JSONB 活動、成員索引、筆畫與圖片提交狀態透過 SQL RPC 原子寫入 |
-| 身分 | 輸入暱稱即建立；瀏覽器保存身分碼，可在「我的身分」複製到其他裝置恢復 |
-| 圖片 | 伺服器檢查格式與大小，重新編碼去除 EXIF 等中繼資料；只有有權限的人能讀取 |
+| 網頁 | React、Vite 與 Three.js。進入有權限的房間後才載入 Realtime |
+| 遊戲 API | [Vercel Function](api/gift.ts) 使用既有 TypeScript 規則判斷權限、抽籤、配對與開箱，聖誕樹、邀請連結及投影可直接重新整理 |
+| 即時通知 | 交易提交後由 Supabase 發送只含空物件的私有 Broadcast。手機和投影分別重新取得允許顯示的資料 |
+| 身分 | 保留暱稱、身分碼和舊房間。Supabase 匿名登入只用於通知頻道，使用者不必新增帳號 |
+| 持久化 | PostgreSQL 儲存房間、活動歷史、成員、JSON 筆畫與圖片狀態。私密 Storage 的圖片要經過 API 驗證才能下載 |
 
-主要程式：`server/game/logic.ts`（七種玩法規則）、`server/GiftRoom.ts`（Colyseus 房間）、`server/http.ts`（HTTP 路由）、`server/store.ts`（Supabase 持久化）、`supabase/migrations/`（資料庫交易與權限）、`src/lib/server.ts`（前端連線）。
+後端規則在 [logic.ts](server/game/logic.ts)。[store.ts](server/store.ts) 使用資料庫列鎖與版本比對，將活動、成員、筆畫、圖片提交狀態一起寫入。建房請求具去重保護。即使遇到多個函式實例，也只有資料庫成功提交的抽籤結果會生效。
 
-每次寫入都有獨立 `lock_version`，包含私人草稿。Node 程序內依房間排序，跨程序以資料庫列鎖與 compare-and-swap 防止覆蓋；衝突時重新讀取並重新驗證人數、階段與草稿版本。正式抽籤仍由後端決定，只會保存成功提交的結果。建房請求的去重紀錄與房間在同一個交易中建立。
-
-瀏覽器不直接讀寫 Supabase；`anon`／`authenticated` 無權存取含秘密的資料表或後端 RPC。現有暱稱與身分碼機制保留，**沒有改成 Supabase Auth**。未揭曉答案、願望擁有者與其他人的配對仍由既有個人 DTO 控制。
+[前端同步](src/hooks/useRoomState.ts) 在頻道訂閱成功、連線恢復或頁面回到前景時重新讀取。頻道暫時不可用時，前景頁面每兩秒更新一次。API 收回權限時會清除畫面。私密答案、願望擁有者、配對和身分碼都不會出現在廣播。
 
 ## 部署給朋友使用
 
-使用可提供 Node.js 與 WebSocket 的平台，並設定 Supabase：
-
-- Build 指令：`npm install && npm run build`
-- Start 指令：`npm start`
-- 設定 `SUPABASE_URL` 與 `SUPABASE_SERVICE_ROLE_KEY`（或 `SUPABASE_SECRET_KEY`），僅供 Node 使用
-- 先備份資料，再將 migrations 套用到已審核的目的資料庫；私密 `media` bucket 由 migration 建立
-- 平台會自動設定 `PORT`
-
-部署後的網址就是邀請連結的網址，朋友直接打開即可。
-
-持久化不再依賴 Node 的永久磁碟。資料庫可協調多個 Node 寫入者，但正式部署預設仍為單一 Colyseus 程序；跨機房間路由、Redis presence／driver 與負載平衡尚未配置。跨程序版本通知約每 750 ms 檢查一次，不廣播整份秘密 JSON。
+1. 依[雲端設定文件](BACKEND_SETUP.md)準備資料庫並確認 `npm run supabase:check` 通過。
+2. 在 Vercel 使用 Vite 預設，根目錄保留 [vercel.json](vercel.json)。建置指令為 `npm run build`，輸出為 `dist`。設定 Production 與 Preview 各自的 Supabase 專案金鑰。
+3. 部署後從同一網域開啟網站與 `/api/healthz`。以兩個瀏覽器驗收加入、開箱和離線恢復，再用手機透過 HTTPS 驗證動作感應。
 
 ## 測試
 
 ```sh
-npm run test:server   # 獨立 Supabase + 真實 API/Colyseus、七種玩法、交易、併發與舊資料匯入
-npm run test:ui       # 同一隔離策略，執行真實桌面/手機表單及畫板測試
+npm run test:unit     # 玩法規則與連線隔離，不需金鑰
+npm run test:demo     # 建房預覽、信件、手機感應與七種試玩，不需金鑰
 npm test              # 首頁 3D 測試
+npm run test:server   # 獨立雲端測試專案，驗證 API、Realtime、交易、併發及匯入
+npm run test:ui       # 獨立雲端測試專案，驗證桌面和手機多人流程
 npm run typecheck
 npm run lint
 npm run build
 ```
 
-後端與 UI 測試各自先重設專用 `xmas-codex-tests` 堆疊（API 56321、DB 56322），不讀 `.env.local`，並清除繼承的資料庫設定。主機共用鎖避免不同 checkout 同時重設同一堆疊；CLI 呼叫前驗證 project／ports，並拒絕測試目錄內的 dotenv 覆寫。啟動應用前會同時驗證 API 與 PostgreSQL 的本次 run ID。測試 fixture 只寫入這個專用資料庫，直接繞過 wrapper 執行會拒絕開始。測試堆疊保留供除錯，下次執行會重建資料；不要在其中存正式活動。若 runner 異常中止，先確認子伺服器已停止，再清除錯誤訊息列出的系統暫存鎖。
+第一次執行瀏覽器測試請先用 `npx playwright install chromium` 安裝瀏覽器。寫入測試只接受獨立雲端專案，請依[測試設定](BACKEND_SETUP.md#整合測試)準備 `.env.test.local`。缺少設定、與網站共用專案或已有房間時會停止。測試結束只清理本輪建立的資料，沒有自動重設資料庫的步驟。
 
 圖片採 `pending → committed` 提交；SQL 與物件儲存無法共用一個交易，因此逾時補償先鎖定並檢查提交狀態，已提交的圖片不會被刪除。中斷遺留的暫存上傳可先 `npm run media:cleanup` 預覽，再加 `-- --apply` 清理，詳見遷移文件。
 
@@ -199,4 +181,4 @@ Playwright 會啟動／沿用 5173 上的開發伺服器，操作真正的 canva
 
 ## 範圍與限制
 
-首頁的 3D 探索、旋轉與聚焦沿用原本實作。後端為 Express／Colyseus + Supabase PostgreSQL／私密 Storage，支援暱稱身分與身分碼恢復、持久化房間、七種玩法、匿名配對、畫板、圖片上傳、即時同步與揭曉歷史。玻璃採 Fresnel shader 與曲面反光，玩法卡使用微縮模型渲染的 WebP 圖片。大廳共用首頁的 3D 聖誕樹模型和旋轉控制器，沒有 WebGL 2 時以樹圖和可旋轉的姓名掛件替代。
+首頁的 3D 探索、旋轉與聚焦沿用原本實作。後端為 Vercel Functions 與 Supabase，支援暱稱身分與身分碼恢復、持久化房間、七種玩法、匿名配對、畫板、圖片上傳、即時同步與揭曉歷史。玻璃採 Fresnel shader 與曲面反光，玩法卡使用微縮模型渲染的 WebP 圖片。大廳共用首頁的 3D 聖誕樹模型和旋轉控制器，沒有 WebGL 2 時以樹圖和可旋轉的姓名掛件替代。

@@ -1,4 +1,4 @@
-import { getIdentity, httpJson, roomConnection, ServerCallError } from '../lib/server';
+import { getIdentity, httpJson, ServerCallError } from '../lib/server';
 const messages: Record<string,string> = {
   EXCHANGE_DATE:'今天不是指定開箱日，請確認房間的開箱日期。',
   AUTH_REQUIRED:'請先輸入暱稱建立身分，或以身分碼恢復。', AUTH_EXPIRED:'這個身分已失效，請重新建立或以身分碼恢復。',
@@ -16,24 +16,22 @@ export function normalizeError(error: unknown): BackendError {
 }
 export type Json = string|number|boolean|null|Json[]|{[key:string]:Json|undefined};
 type Args = Record<string,unknown>;
-// 不在房間內的函式走 HTTP；其餘透過該活動的 Colyseus 房間連線，由伺服器依序處理。
-const HTTP_ONLY = new Set(['ensure_profile','create_room','join_room','get_my_rooms']);
+// All commands are authenticated requests, scoped to the room and intended view.
 export async function rpc(name:string,args:Args={},expectedUserId?:string):Promise<Json> {
   try {
     const identity = getIdentity();
     if (!identity) throw new BackendError('AUTH_REQUIRED');
-    // 排隊中的儲存不能在切換身分後送到另一個身分。
     if (expectedUserId && identity.player_id !== expectedUserId) throw new BackendError('AUTH_EXPIRED');
-    let result: { data?: unknown; error?: { code: string; retryable?: boolean } };
-    if (HTTP_ONLY.has(name) || typeof args.p_room_id !== 'string') {
-      result = await httpJson(`/api/rpc/${name}`, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(args) });
-    } else {
-      const room = await roomConnection(args.p_room_id,name==='get_stage_view');
-      try { result = await room.request('rpc', { name, args }, { timeout: 15000 }); }
-      catch { throw new BackendError('NETWORK_ERROR', true); }
-    }
-    if (result.error) throw new BackendError(result.error.code || 'INTERNAL_ERROR', result.error.retryable);
-    return (result.data ?? null) as Json;
+    const view = name === 'get_stage_view' ? 'stage' : 'player';
+    const path = typeof args.p_room_id === 'string'
+      ? `/api/rooms/${encodeURIComponent(args.p_room_id)}/${view}/${name}`
+      : `/api/rpc/${name}`;
+    const result = await httpJson<{ data: Json }>(path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (identity !== getIdentity()) throw new BackendError('AUTH_EXPIRED');
+    return result.data;
   } catch(error) { throw normalizeError(error); }
 }
 export async function dto<T>(request:Promise<Json>):Promise<T> { return await request as unknown as T; }

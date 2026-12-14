@@ -1,5 +1,9 @@
 import { Store } from '../server/store.ts';
 
+if (process.env.NODE_ENV === 'test') {
+  const { assertTestDatabase } = await import('../server/testing/cloudRun.ts');
+  await assertTestDatabase();
+}
 const store = new Store();
 try {
   const { data, error } = await store.supabase.from('media').select('id')

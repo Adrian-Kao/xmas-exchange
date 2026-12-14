@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { createBackendClient } from './supabase.ts';
 import { isActiveStatus, type Tx } from './game/logic.ts';
 import { fail, type Activity, type Player, type StrokeDocument } from './game/types.ts';
 import type { Database, Json } from './database.types.ts';
@@ -14,36 +15,30 @@ type RoomPage = { rooms: (Pick<Activity, 'id' | 'name' | 'game_mode' | 'status' 
 
 export class Store {
   readonly supabase: SupabaseClient<Database>;
-  private listeners = new Map<string, Set<() => void>>();
   private queues = new Map<string, Promise<void>>();
-  private observed = new Map<string, number>();
-  private poller: ReturnType<typeof setInterval>;
-  private polling = false;
 
-  constructor() {
-    const url = process.env.SUPABASE_URL;
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
-    if (!url || !key) throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required');
-    this.supabase = createClient<Database>(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
-    this.poller = setInterval(() => { void this.pollChanges(); }, 750);
-    this.poller.unref();
+  constructor() { this.supabase = createBackendClient(); }
+  async close() { await this.supabase.removeAllChannels(); }
+
+  async takeSlot(playerId: string, action: 'join' | 'upload') {
+    const { data, error } = await this.supabase.rpc('backend_take_slot', { p_player_id: playerId, p_action: action });
+    if (error) throw error;
+    if (!data) fail('RATE_LIMITED');
   }
 
-  async close() { clearInterval(this.poller); this.listeners.clear(); }
-  private async pollChanges() {
-    if (this.polling || !this.listeners.size) return;
-    this.polling = true;
-    try {
-      const { data, error } = await this.supabase.from('activities').select('id, lock_version').in('id', [...this.listeners.keys()]);
-      if (error) throw error;
-      for (const row of data ?? []) {
-        if (this.observed.get(row.id) !== row.lock_version) {
-          this.observed.set(row.id, row.lock_version); this.emit(row.id);
-        }
-      }
-    } catch { console.error('[store] version polling failed; will retry'); }
-    finally { this.polling = false; }
+  async authorizeListener(roomId: string, playerId: string, accessToken: string) {
+    // The player id comes from our recovery credential, the device id from
+    // Supabase Auth. The membership FK also covers a concurrent removal.
+    const { data, error } = await this.supabase.auth.getUser(accessToken);
+    if (error || !data.user) fail('ROOM_NOT_FOUND_OR_FORBIDDEN');
+    const grant = await this.supabase.from('room_listeners').upsert({
+      activity_id: roomId, player_id: playerId, auth_id: data.user.id,
+      expires_at: new Date(Date.now() + 2 * 3600_000).toISOString(),
+    }, { onConflict: 'auth_id,activity_id' });
+    if (grant.error?.code === '23503') fail('ROOM_NOT_FOUND_OR_FORBIDDEN');
+    if (grant.error) throw grant.error;
   }
+
   async createPlayer(displayName: string): Promise<{ player: Player; token: string }> {
     const player = { id: randomUUID(), display_name: displayName };
     const token = randomBytes(32).toString('base64url');
@@ -102,7 +97,7 @@ export class Store {
           p_expected_version: snapshot.lock_version, p_data: a as unknown as Json, p_strokes: pending as unknown as Json,
           ...(options.mediaId ? { p_media_id: options.mediaId } : {}) });
         if (committed.error) throw committed.error;
-        if (committed.data) { this.emit(activityId); return result; }
+        if (committed.data) return result;
         await new Promise(resolve => setTimeout(resolve, 5 + randomInt(20)));
       }
       return fail('REVISION_CONFLICT');
@@ -148,10 +143,7 @@ export class Store {
     return true;
   }
   async media(id: string): Promise<MediaRecord | null> { const { data, error } = await this.supabase.from('media').select('*').eq('id', id).eq('status', 'committed').maybeSingle(); if (error) throw error; return data as MediaRecord | null; }
-  async recentUploads(playerId: string, sinceIso: string): Promise<number> { const { data: rows, error } = await this.supabase.from('media').select('activity_id, member_id').gt('created_at', sinceIso); if (error) throw error; let count = 0; for (const row of rows ?? []) { const a = await this.load(row.activity_id); if (a?.members.some(m => m.id === row.member_id && m.player_id === playerId)) count++; } return count; }
   async uploadMedia(path: string, bytes: Uint8Array, contentType: string) { const { error } = await this.supabase.storage.from(MEDIA_BUCKET).upload(path, bytes, { contentType, upsert: false }); if (error) throw error; }
   async downloadMedia(path: string) { const { data, error } = await this.supabase.storage.from(MEDIA_BUCKET).download(path); if (error) throw error; return new Uint8Array(await data.arrayBuffer()); }
   async deleteMedia(path: string) { const { error } = await this.supabase.storage.from(MEDIA_BUCKET).remove([path]); if (error) throw error; }
-  onChange(activityId: string, listener: () => void) { let set = this.listeners.get(activityId); if (!set) this.listeners.set(activityId, set = new Set()); set.add(listener); return () => { set!.delete(listener); if (!set!.size) { this.listeners.delete(activityId); this.observed.delete(activityId); } }; }
-  private emit(activityId: string) { for (const listener of this.listeners.get(activityId) ?? []) { try { listener(); } catch (error) { console.error(error); } } }
 }

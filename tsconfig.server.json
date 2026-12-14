@@ -7,5 +7,5 @@
     "noUnusedLocals": true, "noUnusedParameters": true,
     "types": ["node"]
   },
-  "include": ["server"]
+  "include": ["server", "api"]
 }

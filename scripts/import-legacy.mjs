@@ -1,5 +1,5 @@
 // Offline validation first; --apply is explicit. Existing Supabase rooms are never overwritten.
-import { createClient } from '@supabase/supabase-js';
+import { createBackendClient } from '../server/supabase.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
@@ -78,11 +78,11 @@ console.log(`Validated: ${bundle.players.length} identities, ${bundle.activities
 if (!process.argv.includes('--apply')) {
   console.log('Dry run only. No database or Storage requests were made. Use --apply after stopping legacy writers and reviewing the backup.');
 } else {
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
-  if (!url || !key) throw new Error('Server-only Supabase URL/key are required for --apply');
-  if (process.env.NODE_ENV === 'test' && new URL(url).origin !== 'http://127.0.0.1:56321') throw new Error('Unsafe import test target');
-  const supabase = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  if (process.env.NODE_ENV === 'test') {
+    const { assertTestDatabase } = await import('../server/testing/cloudRun.ts');
+    await assertTestDatabase();
+  }
+  const supabase = createBackendClient();
   const bucket = supabase.storage.from(process.env.SUPABASE_MEDIA_BUCKET || 'media');
   const receipt = await supabase.from('backend_imports').select('digest').eq('digest', digest).maybeSingle();
   if (receipt.error) throw receipt.error;

@@ -1,6 +1,4 @@
-// 前端與 GiftExchange 伺服器的連線：身分保存、HTTP 呼叫、Colyseus 房間連線。
-import { Client, type Room } from '@colyseus/sdk';
-
+// 同源 API 與可跨裝置恢復的身分碼。即時通知不攜帶遊戲資料。
 export interface Identity { player_id: string; token: string; display_name: string }
 
 const IDENTITY_KEY = 'giftexchange:identity';
@@ -34,13 +32,12 @@ export function setIdentity(identity: Identity | null) {
     if (identity) localStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
     else localStorage.removeItem(IDENTITY_KEY);
   } catch { /* 無痕模式等情況：身分只留在這個分頁 */ }
-  disconnectAll();
   for (const listener of identityListeners) listener();
 }
 
 export function subscribeIdentity(listener: () => void) {
   identityListeners.add(listener);
-  const storage = (e: StorageEvent) => { if (e.key === IDENTITY_KEY) { cachedIdentity = undefined; listener(); } };
+  const storage = (e: StorageEvent) => { if (e.key === IDENTITY_KEY || e.key === null) { cachedIdentity = undefined; listener(); } };
   window.addEventListener('storage', storage);
   return () => { identityListeners.delete(listener); window.removeEventListener('storage', storage); };
 }
@@ -59,15 +56,15 @@ export class ServerCallError extends Error {
 
 export async function httpJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const identity = getIdentity(), headers = new Headers(init.headers);
-  if (identity) headers.set('Authorization', `Bearer ${identity.token}`);
+  if (identity && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${identity.token}`);
   let res: Response;
   try {
-    res = await fetch(`${serverUrl()}${path}`, { ...init, headers });
+    res = await fetch(`${serverUrl()}${path}`, { ...init, headers, cache: 'no-store' });
   } catch {
     throw new ServerCallError('NETWORK_ERROR', true);
   }
   const body = await res.json().catch(() => null) as { error?: { code: string; retryable?: boolean } } | null;
-  if (!res.ok || body?.error) throw new ServerCallError(body?.error?.code || 'INTERNAL_ERROR', body?.error?.retryable ?? res.status >= 500);
+  if (!res.ok || !body || body.error) throw new ServerCallError(body?.error?.code || 'INTERNAL_ERROR', body?.error?.retryable ?? res.status >= 500);
   return body as T;
 }
 
@@ -84,70 +81,4 @@ export async function httpBlob(path: string): Promise<Blob> {
     throw new ServerCallError(body?.error?.code || 'INTERNAL_ERROR');
   }
   return res.blob();
-}
-
-// ---------- Colyseus 房間 ----------
-
-type StateListener = (result: { data?: unknown; error?: { code: string } }) => void;
-type LiveListener = (live: boolean) => void;
-
-const connections = new Map<string, Promise<Room>>();
-const stateListeners = new Map<string, Set<StateListener>>();
-const liveListeners = new Map<string, Set<LiveListener>>();
-
-function notifyLive(roomId: string, live: boolean) {
-  for (const listener of liveListeners.get(roomId) ?? []) listener(live);
-}
-
-const feedKey=(id:string,projector:boolean)=>projector?id+'/stage':id;
-
-/** 投影與個人操作使用不同連線，讓伺服器選擇各自可讀的 DTO。 */
-export function roomConnection(roomId: string, projector=false): Promise<Room> {
-  const key=feedKey(roomId,projector);
-  const existing = connections.get(key);
-  if (existing) return existing;
-  const identity = getIdentity();
-  if (!identity) return Promise.reject(new ServerCallError('AUTH_REQUIRED'));
-  const connecting = (async () => {
-    const client = new Client(serverUrl());
-    client.auth.token = identity.token;
-    let room: Room;
-    try {
-      room = await client.joinOrCreate('gift', { activityId: roomId, view:projector?'stage':'player' });
-    } catch (error) {
-      const message = (error as Error)?.message || '';
-      throw new ServerCallError(['AUTH_EXPIRED', 'ROOM_NOT_FOUND_OR_FORBIDDEN'].includes(message) ? message : 'NETWORK_ERROR', true);
-    }
-    room.onMessage('state', (result: Parameters<StateListener>[0]) => {
-      for (const listener of stateListeners.get(key) ?? []) listener(result);
-    });
-    room.onDrop(() => notifyLive(key, false));
-    room.onReconnect(() => notifyLive(key, true));
-    room.onLeave(() => {
-      if (connections.get(key) === connecting) connections.delete(key);
-      notifyLive(key, false);
-    });
-    notifyLive(key, true);
-    return room;
-  })();
-  connections.set(key, connecting);
-  connecting.catch(() => { if (connections.get(key) === connecting) connections.delete(key); });
-  return connecting;
-}
-
-export function subscribeRoom(roomId: string, onState: StateListener, onLive: LiveListener, projector=false) {
-  const key=feedKey(roomId,projector);
-  let states = stateListeners.get(key), lives = liveListeners.get(key);
-  if (!states) stateListeners.set(key, states = new Set());
-  if (!lives) liveListeners.set(key, lives = new Set());
-  states.add(onState);
-  lives.add(onLive);
-  return () => { states.delete(onState); lives.delete(onLive); };
-}
-
-export function disconnectAll() {
-  for (const [roomId, connecting] of connections) {
-    connections.delete(roomId);
-    connecting.then(room => room.leave()).catch(() => {});
-  }
 }

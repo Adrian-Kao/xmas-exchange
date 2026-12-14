@@ -15,10 +15,12 @@ export const authService = {
   /** 用身分碼在另一個瀏覽器或裝置恢復同一個身分。 */
   async restore(code:string) {
     const token=code.trim();if(token.length<20)throw new BackendError('AUTH_EXPIRED');
-    const previous=getIdentity();
-    setIdentity({player_id:'',token,display_name:''});
-    try{const me=await httpJson<{player_id:string;display_name:string}>('/api/me');const restored={player_id:me.player_id,token,display_name:me.display_name};setIdentity(restored);return restored;}
-    catch(e){setIdentity(previous);throw normalizeError(e);}
+    // Never replace the saved identity until its replacement was verified.
+    try {
+      const me=await httpJson<{player_id:string;display_name:string}>('/api/me',{headers:{Authorization:'Bearer '+token}});
+      const restored={player_id:me.player_id,token,display_name:me.display_name};
+      setIdentity(restored);return restored;
+    } catch(e){throw normalizeError(e);}
   },
   signOut(){setIdentity(null);},
 };

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-// The Docker project/ports are host-wide, so a checkout-local lock is insufficient.
+// The browser test ports are shared by all checkouts on this host.
 export function testSuiteLockPath(directory = tmpdir()) {
   return join(directory, 'xmas-codex-tests.suite.lock');
 }
@@ -14,7 +14,7 @@ export function acquireTestSuiteLock(directory = tmpdir()) {
   try { descriptor = openSync(path, 'wx'); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      throw new Error(`Supabase test stack is locked: ${path}. If a previous runner crashed, verify its child servers have stopped before removing the stale lock.`, { cause: error });
+      throw new Error(`Supabase test suite is locked: ${path}. If a previous runner crashed, verify its child servers have stopped before removing the stale lock.`, { cause: error });
     }
     throw error;
   }

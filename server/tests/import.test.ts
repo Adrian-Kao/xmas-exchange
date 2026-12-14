@@ -10,7 +10,7 @@ import { Image } from 'imagescript';
 import { Store } from '../store.ts';
 import type { Json } from '../database.types.ts';
 import { newActivity, parseCreate } from '../game/logic.ts';
-import { assertTestDatabase } from './guard.ts';
+import { assertTestDatabase } from '../testing/cloudRun.ts';
 
 let store: Store;
 before(async () => { await assertTestDatabase(); store = new Store(); });

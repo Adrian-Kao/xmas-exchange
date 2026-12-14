@@ -17,7 +17,14 @@ export const mediaService={
     let bitmap:ImageBitmap;try{bitmap=await createImageBitmap(file);}catch{throw new BackendError('MEDIA_INVALID');}
     const scale=Math.min(1,2048/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');
     canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));canvas.getContext('2d')!.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
-    const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new BackendError('MEDIA_INVALID')),file.type,.88));
+    const encode=(mime:string,quality:number)=>new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new BackendError('MEDIA_INVALID')),mime,quality));
+    let blob=await encode(file.type,.88);
+    // Keep the same pixel dimensions, including transparency, below the function request limit.
+    for(const quality of [.9,.8,.7]) {
+      if(blob.size <= 4*1024*1024)break;
+      blob=await encode('image/webp',quality);
+    }
+    if(blob.size > 4*1024*1024)throw new BackendError('MEDIA_INVALID');
     return this.upload(room,purpose,resource,revision,blob);
   },
 };

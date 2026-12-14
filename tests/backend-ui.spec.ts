@@ -3,7 +3,7 @@ import type {Browser,Page} from '@playwright/test';
 import {join as pathJoin} from 'node:path';
 const artifacts=process.env.TEST_ARTIFACT_DIR||'artifacts/backend';
 
-test('workshop preview, deep links and back navigation keep room settings',async({page})=>{
+test('workshop preview, deep links and back navigation keep room settings',{tag:'@demo'},async({page})=>{
   await page.goto('/create?mode=keyword');
   await expect(page.getByRole('radio',{name:'關鍵字猜謎'})).toBeChecked();
   await expect(page.locator('.toy-demo-button')).toHaveCount(0);
@@ -65,7 +65,7 @@ async function recordLetterExits(page:Page) {
   });
 }
 
-test('letter exits handle Escape, interrupted opening, touch, rereading and reduced motion',async({browser})=>{
+test('letter exits handle Escape, interrupted opening, touch, rereading and reduced motion',{tag:'@demo'},async({browser})=>{
   const {page,context}=await person(browser,true);
   try {
     await page.setViewportSize({width:320,height:590});
@@ -110,7 +110,7 @@ test('letter exits handle Escape, interrupted opening, touch, rereading and redu
   } finally {await context.close();}
 });
 
-test('the demo delivers six letters, turns the 3D tree and has no guess steps',async({page})=>{
+test('the demo delivers six letters, turns the 3D tree and has no guess steps',{tag:'@demo'},async({page})=>{
   await page.goto('/demo?mode=zhuyin');
   await expect(page.locator('.tree-scene canvas')).toBeVisible();
   await expect(page.locator('.tree-scene')).not.toHaveAttribute('data-fallback','true');
@@ -198,7 +198,7 @@ test('all 50 members can be seen by turning a full tree on a small screen',async
   }finally{await context.close();}
 });
 
-test('blocked motion access leaves the machine locked even after taps and pulls',async({page})=>{
+test('blocked motion access leaves the machine locked even after taps and pulls',{tag:'@demo'},async({page})=>{
   await page.addInitScript(()=>Object.defineProperty(window,'DeviceMotionEvent',{configurable:true,value:class {static async requestPermission(){return 'denied';}}}));
   await page.goto('/demo?mode=heaven-hell');
   await button(page,'允許動作感應').click();
@@ -207,6 +207,24 @@ test('blocked motion access leaves the machine locked even after taps and pulls'
   await page.locator('.gacha-toy').click({clickCount:6});
   await expect(page.getByRole('progressbar')).toHaveAttribute('aria-valuenow','0');
   await expect(button(page,'開始開箱')).toBeDisabled();
+});
+
+test('private signals reconnect after going offline and a removed guest loses room access',async({browser})=>{
+  const host=await person(browser),guest=await person(browser,true);
+  try {
+    const code=await create(host.page,'keyword');
+    await join(guest.page,code,'雪人');
+    await expect(guest.page.locator('.room-intro')).toContainText('即時同步中');
+    await host.page.locator('.guest-list summary').click();
+    await expect(button(host.page,'移除')).toBeVisible();
+    await guest.context.setOffline(true);
+    await expect(guest.page.locator('.room-intro')).toContainText('重新連線中');
+    await button(host.page,'移除').click();
+    await expect(button(host.page,'移除')).toHaveCount(0);
+    await guest.context.setOffline(false);
+    await expect(guest.page.getByText(/找不到房間，或目前身分沒有存取權/)).toBeVisible();
+    await expect(guest.page.locator('.room-intro')).toHaveCount(0);
+  } finally {await host.context.close();await guest.context.close();}
 });
 
 test('three browsers receive private letters and see one giver and one clue at a time',async({browser})=>{

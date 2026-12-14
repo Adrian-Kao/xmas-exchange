@@ -5,7 +5,7 @@ import { Image } from 'imagescript';
 import * as game from './game/logic.ts';
 import { GameError, type Player } from './game/types.ts';
 import { textValue, uuid } from './game/validate.ts';
-import { callRpc } from './rpc.ts';
+import { callRpc, ROOM_HANDLERS } from './rpc.ts';
 import type { Store } from './store.ts';
 
 const MIME_EXT: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp' };
@@ -55,16 +55,33 @@ export function apiRouter(store: Store) {
     res.json({ player_id: player.id, display_name: player.display_name });
   });
 
-  router.post('/rpc/:name', express.json({ limit: '2mb' }), async (req, res) => {
+  router.post('/rooms/:room/listen', express.json({ limit: '16kb' }), async (req, res) => {
+    const player = await auth(req);
+    if (!player) return sendError(res, 'AUTH_EXPIRED');
+    try {
+      const roomId = uuid(req.params.room);
+      if (typeof req.body?.access_token !== 'string' || !req.body.access_token) return sendError(res, 'VALIDATION_FAILED');
+      await store.transact(roomId, player, false, tx => game.member(tx));
+      await store.authorizeListener(roomId, player.id, req.body.access_token);
+      res.status(200).json({ ok: true });
+    } catch (error) { sendError(res, error instanceof GameError ? error.code : 'INTERNAL_ERROR'); }
+  });
+
+  router.post(['/rpc/:name', '/rooms/:room/:view/:name'], express.json({ limit: '2mb' }), async (req, res) => {
     const player = await auth(req);
     if (!player) return sendError(res, req.headers.authorization ? 'AUTH_EXPIRED' : 'AUTH_REQUIRED');
-    const result = await callRpc(store, player, req.params.name, req.body);
+    const { room, view, name } = req.params;
+    if (typeof name !== 'string' || (room !== undefined && typeof room !== 'string')) return sendError(res, 'VALIDATION_FAILED');
+    if (room && (!Object.hasOwn(ROOM_HANDLERS, name)
+      || (view !== 'player' && !(view === 'stage' && name === 'get_stage_view')))) {
+      return sendError(res, 'ROOM_NOT_FOUND_OR_FORBIDDEN');
+    }
+    const result = await callRpc(store, player, name, req.body, room);
     if (result.error) return sendError(res, result.error.code);
     res.json(result);
   });
 
   // 上傳圖片：驗證格式、重新編碼（去除 EXIF 等中繼資料），通過才寫入活動。
-  const uploads = new Map<string, number[]>();
   router.post('/media', express.raw({ type: Object.keys(MIME_EXT), limit: '5mb' }), async (req, res) => {
     const player = await auth(req);
     if (!player) return sendError(res, 'AUTH_REQUIRED');
@@ -77,9 +94,7 @@ export function apiRouter(store: Store) {
       const expected = req.query.revision === undefined || req.query.revision === '' ? null : Number(req.query.revision);
       if (expected !== null && (!Number.isInteger(expected) || expected < 0)) throw new GameError('VALIDATION_FAILED');
       // 每位玩家每小時最多 30 張。
-      const hourAgo = Date.now() - 3600_000, recent = (uploads.get(player.id) ?? []).filter(t => t > hourAgo);
-      if (recent.length >= 30) throw new GameError('RATE_LIMITED');
-      uploads.set(player.id, [...recent, Date.now()]);
+      await store.takeSlot(player.id, 'upload');
 
       const { m } = await store.transact(roomId, player, false, tx => game.mediaTarget(tx, purpose, resourceId, expected));
       const bytes = req.body instanceof Buffer ? new Uint8Array(req.body) : new Uint8Array();
@@ -128,7 +143,9 @@ export function apiRouter(store: Store) {
       const allowed = await store.transact(roomId, player, false, tx => game.canReadAsset(tx, asset));
       if (!allowed) throw new GameError('ROOM_NOT_FOUND_OR_FORBIDDEN');
       res.set({ 'Content-Type': asset.mime, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
-      res.send(await store.downloadMedia(asset.file));
+      const bytes = await store.downloadMedia(asset.file);
+      for (let pos = 0; pos < bytes.length; pos += 65536) res.write(bytes.subarray(pos, pos + 65536));
+      res.end();
     } catch (error) {
       sendError(res, error instanceof GameError ? error.code : 'INTERNAL_ERROR');
     }

@@ -2,18 +2,17 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { before, after, test } from 'node:test';
-import pg from 'pg';
+import type pg from 'pg';
 import { createClient } from '@supabase/supabase-js';
 import { Image } from 'imagescript';
 import { Store } from '../store.ts';
-import { assertTestDatabase } from './guard.ts';
-import { startServer, newPlayer, http, rejects, connect, waitFor, upload, type TestServer, type TestPlayer } from './helpers.ts';
+import { openTestConnection } from '../testing/cloudRun.ts';
+import { startServer, newPlayer, http, rejects, connect, observe, waitFor, upload, type TestServer, type TestPlayer } from './helpers.ts';
 
 let first: TestServer, second: TestServer, store: Store, sql: pg.Client;
 before(async () => {
-  await assertTestDatabase();
-  store = new Store(); sql = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
-  await sql.connect(); first = await startServer(); second = await startServer();
+  sql = await openTestConnection();
+  store = new Store(); first = await startServer(); second = await startServer();
 });
 after(async () => { await first?.stop(); await second?.stop(); await store?.close(); await sql?.end(); });
 
@@ -96,12 +95,33 @@ test('failed request ledger INSERT leaves no orphan aggregate or membership', as
   assert.equal(await store.hasActivity(copy.id), false);
 });
 
-test('cross-process changes reach a connected Colyseus client without exposing raw aggregates', async () => {
+test('cross-process commits reach a private Supabase channel without exposing raw aggregates', async () => {
   const { host, guest, room, id } = await setup(); await join(guest, room.join_code);
   const connection = await connect(first.base, host, id);
+  const device = await observe(connection);
+  await sql.query('begin');
+  try {
+    await sql.query('set local role authenticated');
+    await sql.query("select set_config('request.jwt.claim.sub', $1, true)", [device]);
+    assert.equal((await sql.query('select activity_id from public.room_listeners where activity_id=$1', [id])).rowCount, 1);
+    await sql.query("select set_config('request.jwt.claim.sub', $1, true)", [randomUUID()]);
+    assert.equal((await sql.query('select activity_id from public.room_listeners where activity_id=$1', [id])).rowCount, 0);
+    await assert.rejects(sql.query('select player_id from public.room_listeners'), /permission denied/);
+  } finally { await sql.query('rollback'); }
   await http(second.base, guest, 'set_member_ready', { ...roomArgs(id), p_ready: true });
   await waitFor(() => connection.states.some(s => s.data?.members.some((m: any) => m.nickname === 'guest' && m.is_ready)), 6000);
   assert.ok(connection.states.every(s => !JSON.stringify(s).includes('token_hash')));
+});
+
+test('join limits are shared by two API instances and do not affect other players', async () => {
+  const player = await newPlayer(first.base, 'attempts');
+  const attempt = (base: string, p: TestPlayer) => http(base, p, 'join_room', { p_join_code: 'invalid' })
+    .then(() => 'unexpected success', e => e.code);
+  const outcomes = await Promise.all(Array.from({ length: 21 }, (_, i) => attempt(i % 2 ? first.base : second.base, player)));
+  assert.equal(outcomes.filter(code => code === 'INVALID_JOIN_CODE').length, 20);
+  assert.equal(outcomes.filter(code => code === 'RATE_LIMITED').length, 1);
+  const other = await newPlayer(second.base, 'other attempts');
+  assert.equal(await attempt(first.base, other), 'INVALID_JOIN_CODE');
 });
 
 test('simultaneous draws and reveal preserve the original backend allocation', async () => {
@@ -170,10 +190,21 @@ test('anon and authenticated cannot read secrets, execute backend helpers or dow
   const policies = await sql.query("select * from pg_policies where schemaname='storage' and tablename='objects' and policyname='backend_media_server_only'");
   assert.equal(policies.rows[0].permissive, 'RESTRICTIVE');
   // A pre-existing broad Storage policy must not accidentally expose game images.
-  const { rows } = await sql.query("select file from public.media where status='committed' limit 1");
-  await sql.query('create policy test_broad_storage on storage.objects for select to anon using (true)');
-  try { assert.ok((await anon.storage.from('media').download(rows[0].file)).error); }
-  finally { await sql.query('drop policy test_broad_storage on storage.objects'); }
+  const file = `rls-${randomUUID()}.png`;
+  const bytes = await new Image(12, 12).fill(0x345a46ff).encodePNG();
+  await store.uploadMedia(file, bytes, 'image/png');
+  try {
+    assert.equal((await store.downloadMedia(file)).length, bytes.length);
+    assert.ok((await anon.storage.from('media').download(file)).error);
+    // Keep the permissive policy invisible to every other connection, even on failure.
+    await sql.query('begin');
+    try {
+      await sql.query("create policy test_broad_storage on storage.objects for select to anon using (bucket_id = 'media')");
+      await sql.query('set local role anon');
+      const visible = await sql.query("select name from storage.objects where bucket_id = 'media' and name = $1", [file]);
+      assert.equal(visible.rowCount, 0);
+    } finally { await sql.query('rollback'); }
+  } finally { await store.deleteMedia(file); }
 });
 
 test('identity, membership and private draft restore after a Node process restart', async () => {

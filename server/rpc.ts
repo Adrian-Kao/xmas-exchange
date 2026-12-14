@@ -1,5 +1,5 @@
 // 所有後端函式的入口。名稱與參數沿用原本 Supabase RPC，前端服務層不用大改。
-// 房間內的函式透過 Colyseus 房間的 request 呼叫；建立、加入、列表透過 HTTP。
+// 每次請求都重新驗證玩家，所有寫入由 PostgreSQL 交易保護。
 import * as game from './game/logic.ts';
 import { GameError, type Player } from './game/types.ts';
 import { keys, int, textValue, uuid, isObject, type Json } from './game/validate.ts';
@@ -42,9 +42,6 @@ export const ROOM_HANDLERS: Record<string, Handler> = {
   mark_reveal_viewed: { write: true, fn: tx => game.markRevealViewed(tx) },
 };
 
-// 加入房間的嘗試次數限制：每位玩家每分鐘 20 次。
-const joinAttempts = new Map<string, number>();
-
 async function createRoom(store: Store, player: Player, args: Json) {
   const { input, requestId, fingerprint } = game.parseCreate(args);
   const previous = await store.requestKey(player.id, requestId);
@@ -60,11 +57,7 @@ async function createRoom(store: Store, player: Player, args: Json) {
 
 async function joinRoom(store: Store, player: Player, args: Json) {
   keys(args, ['p_join_code', 'p_nickname']);
-  const minute = new Date().toISOString().slice(0, 16), key = `${player.id}:${minute}`;
-  const attempts = (joinAttempts.get(key) ?? 0) + 1;
-  joinAttempts.set(key, attempts);
-  if (joinAttempts.size > 10000) for (const k of joinAttempts.keys()) if (!k.endsWith(minute)) joinAttempts.delete(k);
-  if (attempts > 20) throw new GameError('RATE_LIMITED');
+  await store.takeSlot(player.id, 'join');
   const code = typeof args.p_join_code === 'string' ? args.p_join_code.trim().toUpperCase() : '';
   if (!/^[A-HJ-NP-Z2-9]{8}$/.test(code)) throw new GameError('INVALID_JOIN_CODE');
   const id = await store.activityIdByCode(code);
@@ -98,7 +91,7 @@ export async function callRpc(store: Store, player: Player, name: unknown, args:
       const handler = Object.hasOwn(ROOM_HANDLERS, name) ? ROOM_HANDLERS[name] : null;
       if (!handler) throw new GameError('VALIDATION_FAILED');
       const id = uuid(input.p_room_id);
-      // 經由 Colyseus 房間呼叫時，只能操作這個房間。
+      // 路徑與操作參數必須指向同一房間。
       if (roomId && id !== roomId) throw new GameError('ROOM_NOT_FOUND_OR_FORBIDDEN');
       const { p_room_id: _ignored, ...rest } = input;
       void _ignored;

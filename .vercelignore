@@ -1,0 +1,13 @@
+.env
+.env.*
+.context/
+.agents/
+.github/
+.vscode/
+data/
+artifacts/
+test-results/
+playwright-report/
+markdowns/
+snow_globe_reference.png
+*.tsbuildinfo

@@ -1,9 +1,9 @@
-// 端對端測試：真實伺服器 + Colyseus 連線，跑完各玩法從建立到揭曉的流程。
+// 端對端測試：共用的 HTTP API 與 Supabase 私有頻道。
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
 import { Image } from 'imagescript';
-import { call, connect, http, newPlayer, rejects, startServer, upload, waitFor, type TestPlayer, type TestServer } from './helpers.ts';
+import { call, connect, observe, http, newPlayer, rejects, startServer, upload, waitFor, type TestPlayer, type TestServer } from './helpers.ts';
 
 let server: TestServer;
 before(async () => { server = await startServer(); });
@@ -64,7 +64,7 @@ describe('身分與房間', () => {
 
   test('即時推送：有人準備好時，其他人立即收到新狀態；只有房主看得到邀請碼', async () => {
     const { id, rooms } = await setup('emoji', ['甲', '乙', '丙']);
-    await waitFor(() => rooms[2].states.length > 0);
+    await observe(rooms[2]);
     const before = rooms[2].states.length;
     await call(rooms[1].room, 'set_member_ready', { p_room_id: id, p_ready: true });
     await waitFor(() => rooms[2].states.length > before);
@@ -138,6 +138,7 @@ describe('其他玩法', () => {
   test('投影連線只接收公開舞台，重新讀取及即時推送遵循相同權限',async()=>{
     const {id,players,rooms}=await setup('secret-santa',['甲','乙']);
     const projector=await connect(server.base,players[0],id,'stage');
+    await observe(projector);
     const view=await call(projector.room,'get_stage_view',{p_room_id:id});
     assert.deepEqual(Object.keys(view).sort(),['reveal_stage','room']);
     assert.ok(!('join_code' in view.room));

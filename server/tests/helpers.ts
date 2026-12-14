@@ -1,14 +1,15 @@
-// 測試工具：啟動一個使用暫存資料夾的真實伺服器，並以 Colyseus SDK 連線。
+// 測試工具：啟動一個使用暫存資料夾的真實伺服器，並以 Supabase Realtime 連線。
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Client, type Room } from '@colyseus/sdk';
-import { assertTestDatabase } from './guard.ts';
+import { createClient } from '@supabase/supabase-js';
+import { watchSignals } from '../../shared/roomSignals.ts';
+import { assertTestDatabase } from '../testing/cloudRun.ts';
 
 export interface TestServer { base: string; stop(): Promise<void> }
 
-const openRooms: Room[] = [];
+const observers = new Set<() => void>();
 
 export async function startServer(): Promise<TestServer> {
   await assertTestDatabase();
@@ -32,7 +33,8 @@ export async function startServer(): Promise<TestServer> {
   return {
     base,
     async stop() {
-      await Promise.all(openRooms.splice(0).map(r => r.leave().catch(() => {})));
+      for (const stop of observers) stop();
+      observers.clear();
       if (child.exitCode === null && child.signalCode === null) {
         const exited = new Promise(r => child.once('exit', r));
         child.kill(); await exited;
@@ -62,20 +64,47 @@ export async function http(base: string, p: TestPlayer, name: string, args: unkn
   return body.data as any;
 }
 
-export async function connect(base: string, p: TestPlayer, roomId: string, view?: 'stage') {
-  const client = new Client(base);
-  client.auth.token = p.token;
-  const room = await client.joinOrCreate('gift', { activityId: roomId, view });
-  openRooms.push(room);
-  const states: any[] = [];
-  room.onMessage('state', (s: any) => states.push(s));
-  return { room, states };
+type Room = { base: string; player: TestPlayer; id: string; view: 'player' | 'stage' };
+
+export async function connect(base: string, player: TestPlayer, roomId: string, view: 'player' | 'stage' = 'player') {
+  const room = { base, player, id: roomId, view };
+  const read = () => call(room, view === 'stage' ? 'get_stage_view' : 'get_room_state', { p_room_id: roomId });
+  const states: any[] = [{ data: await read() }];
+  return { room, states, read };
+}
+
+// No polling here. The integration assertions must depend on a real private Broadcast.
+export async function observe({ room, states, read }: Awaited<ReturnType<typeof connect>>) {
+  const client = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_ANON_KEY!, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+  let live = false;
+  const stop = watchSignals(client, room.id, {
+    async authorize(access_token) {
+      const res = await fetch(`${room.base}/api/rooms/${room.id}/listen`, {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + room.player.token },
+        body: JSON.stringify({ access_token }),
+      });
+      if (!res.ok) throw new Error('Subscription refused');
+    },
+    status(ready) { live = ready; },
+    changed() { void read().then(data => states.push({ data }), error => states.push({ error })); },
+  });
+  observers.add(stop);
+  await waitFor(() => live && states.length > 1, 15000);
+  const { data: { session } } = await client.auth.getSession();
+  if (!session) throw new Error('Missing listener session');
+  return session.user.id;
 }
 
 export async function call(room: Room, name: string, args: Record<string, unknown> = {}) {
-  const res = await room.request('rpc', { name, args }) as { data?: unknown; error?: { code: string } };
-  if (res.error) throw new RpcError(res.error.code);
-  return res.data as any;
+  const response = await fetch(`${room.base}/api/rooms/${room.id}/${room.view}/${name}`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + room.player.token },
+    body: JSON.stringify(args),
+  });
+  const result = await response.json() as { data?: any; error?: { code: string } };
+  if (result.error) throw new RpcError(result.error.code);
+  return result.data;
 }
 
 export async function rejects(promise: Promise<unknown>, code: string) {

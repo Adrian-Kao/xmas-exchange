@@ -1,44 +1,21 @@
 # Supabase 遷移與維護
 
-目前採 Express／Colyseus + Supabase PostgreSQL／Storage。七種玩法仍由 `server/game/logic.ts` 執行，前端繼續使用原本 HTTP 與 Colyseus 服務層；水晶球、旋轉、選取及場景模型未更動。審查另修正天堂地獄貼標的可推導性及願望池公開欄位白名單。暱稱與身分碼仍是自有訪客驗證，不使用 Supabase Auth。`service_role`／secret key 僅放在 Node 環境。
+目前採 Vercel Functions、Supabase PostgreSQL、私密 Storage、Auth 與 Realtime。七種玩法仍由 `server/game/logic.ts` 執行。既有暱稱、身分碼與玩家 ID 仍可使用，Supabase 匿名登入負責授權裝置接收房間通知。
 
-## 本機設定
+## 雲端設定與 SQL 升級
 
-需要 Node ≥22.18、Docker Desktop（Linux containers）。CLI 固定為 3.4.0，SDK 固定為 2.119.2，依 lockfile 安裝。
+依照[後端設定](BACKEND_SETUP.md)準備 Supabase Cloud 專案、伺服器金鑰與 Node 服務。瀏覽器只使用公開金鑰接收通知，伺服器金鑰只在函式內使用。開發、正式啟動、舊資料匯入與圖片清理共用 [server/supabase.ts](server/supabase.ts) 的連線驗證。啟動網站不會建立資料表或搬移資料。
 
-```sh
-npm install
-npm run supabase:start
-npx supabase status
-```
+全新空白專案執行 `npm run supabase:sql`，審核 `.context/supabase-init.sql` 後在該專案 SQL Editor 執行一次。產生器會按檔名排序並以一筆交易包住下列正式 SQL，不包含測試專用設定。
 
-將 `.env.example` 複製為 `.env.local`，填入 status 顯示的本機 service-role key：
+| 版本 | 內容 |
+|---|---|
+| [20261213000000](supabase/migrations/20261213000000_supabase_backend.sql) | 身分、房間、筆畫、圖片、請求紀錄及私密 bucket |
+| [20261213095805](supabase/migrations/20261213095805_atomic_persistence.sql) | 交易、版本檢查、權限、圖片狀態及舊資料匯入 |
+| [20261213111201](supabase/migrations/20261213111201_review_consistency_guards.sql) | 成員房間清單與游標分頁 RPC |
+| [20261214052747](supabase/migrations/20261214052747_private_room_signals.sql) | 裝置授權、私有廣播、成員權限與共享限流 |
 
-```dotenv
-SUPABASE_URL=http://127.0.0.1:55321
-SUPABASE_SERVICE_ROLE_KEY=<本機 server-only key>
-SUPABASE_MEDIA_BUCKET=media
-```
-
-`npm run dev` 同時啟動前端 5173 與 Node 2567；正式 bundle 用 `npm run build`、`npm start`。僅開發首頁可用 `npm run dev:web`。停止本機 Supabase 用 `npm run supabase:stop`，預設保留本機資料，不要加刪除備份參數。
-
-| 用途 | Supabase project ID | API / PostgreSQL / Studio |
-|---|---|---|
-| 開發 | `xmas-codex-dev-supabase` | 55321 / 55322 / 55323 |
-| 自動測試，資料可丟棄 | `xmas-codex-tests` | 56321 / 56322 / 停用 Studio |
-| 既有 543xx 堆疊 | 不自動修改 | 不 reset、不匯入、不清理 |
-
-設定沒有變更使用者現有的 `.env.local`，也沒有連結或修改正式遠端專案。切換環境請自行選用上方新堆疊的 URL/key；不要把測試設定用於正式活動。
-
-## SQL 升級
-
-依序套用 `supabase/migrations/` 的 baseline 與 `atomic_persistence` migration。新堆疊 `supabase start` 會自動套用；既有且與本專案 migration history 相符的資料庫使用：
-
-```sh
-npx supabase migration up
-```
-
-上述指令預設使用本機。不要對有資料的開發／正式專案使用 `db reset`。若舊版本曾手動貼入 baseline SQL，先核對 migration history，勿直接重複套用或將其他版本的 schema 當成此 baseline。本次未自動進行遠端 migration。
+既有專案請先備份，在 SQL Editor 核對已套用版本及實際結構，只依序執行尚未套用的 SQL。使用 SQL Editor 時請另外記錄套用版本。不要將整份初始化 SQL 重複貼入。完成後執行 `npm run supabase:check` 驗證連線。這項只讀檢查不涵蓋所有寫入權限與交易。
 
 新增 `lock_version` 與 media 狀態欄位皆為 forward migration；既有圖片會標成 `committed`。SQL RPC 用 `SECURITY INVOKER`、固定空 search path，明確撤銷 PUBLIC／anon／authenticated 的執行權。所有秘密資料表啟用 RLS，僅 service_role 存取。Storage bucket 為私密，另以 restrictive policy 阻擋 anon／authenticated 存取 `media`，即使目的專案原本有其他寬鬆政策也不會開放圖片。
 
@@ -48,11 +25,13 @@ npx supabase migration up
 
 Node 內依房間排列寫入；多個程序使用資料庫 CAS，最多重試 16 次，重新讀取最新資料後重跑同步且無外部副作用的遊戲 callback。玩家提供的願望／畫作 revision 仍需符合，不會因重試而忽略過期草稿。衝突耗盡回傳 `REVISION_CONFLICT`。同一建房 request ID 由交易 advisory lock 排序，房間、成員與去重紀錄同時提交；不同內容重用 ID 會拒絕。
 
-移除長期房間快取，讀取使用資料庫快照。狀態廣播不讀取全部筆畫；需要筆畫的儲存、驗證或本人草稿讀取才載入。不同 Node 程序的已連線活動每 750 ms 輪詢版本，仍按每個人的權限產生 DTO，不廣播原始 aggregate。非預期的暫時讀取錯誤不會直接踢出玩家。
+[私有廣播](https://supabase.com/docs/guides/realtime/broadcast) 在房間版本更新的交易內發出。通知只有 `changed` 事件及空物件，不傳送房間 JSON。交易失敗不會發布該次更新。每個裝置先以身分碼通過 API 成員檢查，再以 Supabase Auth 驗證的使用者 ID 綁定 `room_listeners`。資料表 RLS 只開放讀取本人有效授權的活動 ID。成員被移除時外鍵連動刪除授權。訂閱期間每小時續期，授權兩小時到期。
+
+玩家與投影分開讀取 `get_room_state` 和 `get_stage_view`。每次 API 操作都重新驗證身分和權限，投影路由只允許取得公開舞台。通知中斷時網頁定期讀取，重新訂閱時會補讀一次。
 
 `backend_list_rooms` 在單一快照 join 成員索引與活動，於 SQL 端套用篩選、游標與筆數上限；不再先讀全部 memberships 再逐一讀活動，因此不受 Data API 的 1,000 列上限截斷。此函式同樣只開放 service_role，前端仍呼叫原有 `get_my_rooms`。
 
-正式預設仍為單一 Colyseus 程序。資料庫多寫入者一致性已測試；跨主機 WebSocket 路由、Colyseus Redis presence／driver、共享限流尚未配置。
+加入房間與上傳由 `backend_take_slot` 在資料庫內按玩家與操作鎖定一行，分別限制每分鐘 20 次、每小時 30 次。函式實例不需共用程序記憶體。
 
 ## 舊 SQLite 資料匯入
 
@@ -86,34 +65,14 @@ npm run media:cleanup -- --apply   # 清理後可重複執行
 
 ## 隔離測試
 
-```sh
-npm run test:server
-npm run test:ui
-npm test
-npm run typecheck
-npm run lint
-npm run build
-```
+依照[整合測試設定](BACKEND_SETUP.md#整合測試)建立專用環境。測試流程不建立雲端專案，不在測試啟動時套用正式 migration。
 
-前兩個指令使用 `.context/supabase-tests/` 專用設定，清除繼承的 SUPABASE／VITE／PG／DATABASE 目的設定，不讀 `.env.local`。每次 CLI 呼叫先核對 project ID／固定 ports，拒絕測試目錄的 dotenv／替代 config 覆寫；檢查 status 的 loopback URL 與固定連接埠後，只重設 `xmas-codex-tests`。保持 CLI 3.4 的傳統穩定堆疊，不使用僅支援實驗後端的 `--stack`。
+- [cloud.ts](server/testing/cloud.ts) 只從 `.env.test.local` 或明確的 `TEST_*` 變數取得測試目標。一般環境中的網址和金鑰只用於排除網站專案。測試前清除子程序繼承的 Supabase、Vite、PostgreSQL 與匯入來源設定，拒絕 URL 路徑、查詢覆寫與未經驗證的 TLS。
+- [cloudRun.ts](server/testing/cloudRun.ts) 在任何寫入前透過 PostgreSQL 與僅限伺服器的 RPC 比對同一測試專案識別碼，確認資料庫和 `media` 為空後才以條件更新取得本輪鎖。測試程式、Node 子程序與匯入／清理工具會驗證本輪識別碼。
+- [測試專用 SQL](server/testing/enable-cloud-tests.sql) 追蹤本輪新增的玩家、房間及匯入收據。結束後透過 Storage API 移除本輪房間引用的物件，再依追蹤的主鍵清除資料。成員、筆畫、圖片紀錄與請求由外鍵連動清除。只有本輪開始後建立、且透過測試 API 綁定的匿名 Auth 身分才會由管理 API 清理。找不到所屬測試輪次的物件會保留並阻擋下一次執行。
+- 同一主機的多個工作區共用暫存目錄下的 `xmas-codex-tests.suite.lock`，不同機器另由資料庫的 `xmas_test.guard.run_id` 防止同時使用。若程序異常中斷，先確認所有子程序已停止，再移除該次遺留的本機鎖檔。若雲端還有鎖或資料，請先保留紀錄供檢查，改用新的空白測試分支，勿直接清空資料表或共用儲存區。
 
-測試開始前會從 PostgreSQL 的私有 `xmas_test.guard` 與僅 service_role 可呼叫的 HTTP RPC `xmas_test_run_id` 比對相同 run ID；測試模式的 Node server 啟動時也會檢查。測試專用 RPC 不進入正式 migration 或產生的正式 Database 型別。這能拒絕 API 與 SQL 指向不同資料庫的情況。
-
-guard 也限制 URL 的協定與完整路徑，拒絕 query／fragment：PostgreSQL 連線字串中的 `?host=...` 可以覆蓋 authority，不能只看 URL.hostname 就認定是本機。
-
-系統暫存目錄的 `xmas-codex-tests.suite.lock` 由所有 checkout 共用，阻止 server／UI suite 同時 reset 共用 Docker project。取消測試會終止本次子程序樹後才釋放鎖；runner 若被強制中止，殘留鎖不會自動被竊取。遇到 stale lock 請先確認該次測試的子伺服器已停止，再刪除錯誤訊息列出的確切鎖檔。不要刪除正在使用的鎖。
-
-每次 suite 從零重播 migrations，fixtures 使用獨立 UUID；雙伺服器測試刻意共享這個隔離資料庫。SQLite 匯入測試只用暫存合成來源。所有 fixture 與 test guard 都不放在正式 migrations。保留堆疊可除錯，下次執行會重設。停止測試堆疊可用 `npx supabase stop --workdir .context/supabase-tests`。
-
-可設定 `TEST_ARTIFACT_DIR` 指定 UI JSON 與截圖的輸出目錄；本輪 review 使用 `artifacts/supabase-review/`，不覆寫初版驗收證據。
-
-資料庫檢查：
-
-```sh
-npx supabase db advisors --workdir .context/supabase-tests --type security --fail-on error
-npx supabase db lint --workdir .context/supabase-tests --schema public --fail-on error
-npx supabase gen types --workdir .context/supabase-tests --schema public
-```
+可設定 `TEST_ARTIFACT_DIR` 指定 UI 測試結果與截圖目錄。日常指令見 [README](README.md#測試)。
 
 Supabase 權限設計依官方 [Database functions](https://supabase.com/docs/guides/database/functions) 與 [Storage access control](https://supabase.com/docs/guides/storage/security/access-control) 文件；這裡的 service-only RPC 是 Node 內部 API，不能直接開給瀏覽器。
 

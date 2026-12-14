@@ -105,7 +105,7 @@ function Projector({roomId}:{roomId:string}) {
    {state?.reveal_stage?<RevealStage mode={state.room.game_mode} roomId={roomId} stage={state.reveal_stage} projection/>
      :<section className="be-card"><h1>{state?.room.name??'揭曉舞台'}</h1><p>{!state?'讀取舞台中…':state.room.revealed_at?'本場揭曉已完成':
        ['cancelled','archived'].includes(state.room.status)?'活動已結束':'等候房主開始開箱'}</p></section>}
-   {state&&!live&&<p role="status">舞台正在重新連線…</p>}
+   {state&&!live&&<p role="status">{error||!navigator.onLine?'舞台正在重新連線…':'舞台定期同步中'}</p>}
  </div>;
 }
 
@@ -124,7 +124,7 @@ function PlayerRoom({roomId,userId}:{roomId:string;userId:string}){
    <section className="be-card room-intro">
      <p className="be-eyebrow">{getMode(r.game_mode).title} · {phaseNames[r.status]}</p>
      <h1>{r.name}</h1>
-     <p>你是 {me.nickname}{host?'（房主）':''} · {live?'即時同步中':'重新連線中…'} · {progress.member_count}／{r.max_players} 人</p>
+     <p>你是 {me.nickname}{host?'（房主）':''} · {live?'即時同步中':loadError||!navigator.onLine?'重新連線中…':'定期同步中'} · {progress.member_count}／{r.max_players} 人</p>
      {!stage && (r.budget_min!==null || r.budget_max!==null) && <p>預算 {r.currency} {r.budget_min??0}–{r.budget_max??'不限'}</p>}
      {!receiving && !stage && r.exchange_at && <p>開箱日期 {exchangeDay(r.exchange_at)}（台灣時間）</p>}
      {loadError && <ErrorMessage error={loadError}/>}
