@@ -9,6 +9,6 @@ playwright-report/
 .env.*
 !.env.example
 !.env.test.example
-data/
+/data/
 *.tsbuildinfo
 markdowns/

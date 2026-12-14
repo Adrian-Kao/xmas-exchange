@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import ignoreModule from 'ignore';
 import { projectOrigin, serverConfig } from '../supabase.ts';
 import { testConnection, testEnvironment } from '../testing/cloud.ts';
 import { assertTestDatabase, verifyIdentity } from '../testing/cloudRun.ts';
@@ -19,6 +20,18 @@ function workspace(t: TestContext) {
   t.after(() => rmdirSync(dir));
   return dir;
 }
+
+test('Git and Vercel keep game definitions while excluding local data and secrets', () => {
+  for (const file of ['.gitignore', '.vercelignore']) {
+    const rules = ignoreModule.default().add(readFileSync(new URL('../../' + file, import.meta.url), 'utf8'));
+    for (const path of ['src/data/gameModes.ts', 'api/gift.ts', 'vercel.json']) {
+      assert.equal(rules.ignores(path), false, file + ' excludes ' + path);
+    }
+    for (const path of ['data/gifts.sqlite', '.env.local', '.env.test.local']) {
+      assert.equal(rules.ignores(path), true, file + ' includes ' + path);
+    }
+  }
+});
 
 test('server uses the hosted origin and prefers the server secret over the legacy service role', () => {
   const env = { SUPABASE_URL: target + '/', SUPABASE_SERVICE_ROLE_KEY: 'legacy' };

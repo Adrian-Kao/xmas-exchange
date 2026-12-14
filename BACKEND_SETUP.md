@@ -4,8 +4,8 @@ Vercel 代管網頁及同源 API。遊戲規則執行在 [Vercel Node.js Functio
 
 ## 資料庫和身分
 
-1. 先核對 [SQL 版本](SUPABASE_MIGRATION.md)。既有專案若已完成前三份，在 SQL Editor 執行 [20261214052747_private_room_signals.sql](supabase/migrations/20261214052747_private_room_signals.sql) 一次即可。建議先在獨立測試專案演練，升級前備份。
-2. **只有全新空白專案**才用 `npm run supabase:sql` 產生 `.context/supabase-init.sql` 並執行整份。這已包含上一項 migration。
+1. 先核對 [SQL 版本](SUPABASE_MIGRATION.md)。如果已開啟 [Supabase GitHub 自動部署](https://supabase.com/docs/guides/deployment/branching/github-integration)，讓整合服務依序套用 migration，避免先在 SQL Editor 手動執行相同版本。建議先在獨立測試專案演練，升級前備份。
+2. 採用手動部署時，已完成前三份的專案只執行 [20261214052747_private_room_signals.sql](supabase/migrations/20261214052747_private_room_signals.sql)。**只有全新空白專案**才用 `npm run supabase:sql` 產生 `.context/supabase-init.sql` 並執行整份。
 3. 在 Supabase 的 Authentication 設定啟用 [Anonymous Sign-Ins](https://supabase.com/docs/guides/auth/auth-anonymous)。玩家仍使用原有暱稱與身分碼，首次進入有權限的房間時才建立匿名裝置工作階段。多人共用同一出口 IP 時請先檢查 Auth 的匿名註冊限額。
 4. 在 [Realtime 設定](https://supabase.com/docs/guides/realtime/authorization) 確認可使用私有頻道。專用專案建議關閉 Allow public access。若與其他網站共用，先確認其他頻道用途。不要將含未揭曉內容的 `activities` 加入前端的資料表變動訂閱。
 

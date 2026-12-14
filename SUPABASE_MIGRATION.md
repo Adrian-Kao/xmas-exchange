@@ -6,7 +6,7 @@
 
 依照[後端設定](BACKEND_SETUP.md)準備 Supabase Cloud 專案、伺服器金鑰與 Node 服務。瀏覽器只使用公開金鑰接收通知，伺服器金鑰只在函式內使用。開發、正式啟動、舊資料匯入與圖片清理共用 [server/supabase.ts](server/supabase.ts) 的連線驗證。啟動網站不會建立資料表或搬移資料。
 
-全新空白專案執行 `npm run supabase:sql`，審核 `.context/supabase-init.sql` 後在該專案 SQL Editor 執行一次。產生器會按檔名排序並以一筆交易包住下列正式 SQL，不包含測試專用設定。
+使用 Supabase GitHub 自動部署時，由整合服務套用版本並記錄進度。若選擇手動初始化全新空白專案，可執行 `npm run supabase:sql`，審核 `.context/supabase-init.sql` 後在該專案 SQL Editor 執行一次。產生器會按檔名排序並以一筆交易包住下列正式 SQL，不包含測試專用設定。
 
 | 版本 | 內容 |
 |---|---|
@@ -16,6 +16,8 @@
 | [20261214052747](supabase/migrations/20261214052747_private_room_signals.sql) | 裝置授權、私有廣播、成員權限與共享限流 |
 
 既有專案請先備份，在 SQL Editor 核對已套用版本及實際結構，只依序執行尚未套用的 SQL。使用 SQL Editor 時請另外記錄套用版本。不要將整份初始化 SQL 重複貼入。完成後執行 `npm run supabase:check` 驗證連線。這項只讀檢查不涵蓋所有寫入權限與交易。
+
+若已手動執行第四份，Supabase Preview 又在相同版本回報 `room_listeners already exists`（42P07），請以包含修正的版本重新部署。該份 SQL 可在相同結構上重跑，保留既有授權和限流紀錄，只更新本專案的政策、函式和觸發器。無須刪表、重設資料庫或重跑前三份 SQL。
 
 新增 `lock_version` 與 media 狀態欄位皆為 forward migration；既有圖片會標成 `committed`。SQL RPC 用 `SECURITY INVOKER`、固定空 search path，明確撤銷 PUBLIC／anon／authenticated 的執行權。所有秘密資料表啟用 RLS，僅 service_role 存取。Storage bucket 為私密，另以 restrictive policy 阻擋 anon／authenticated 存取 `media`，即使目的專案原本有其他寬鬆政策也不會開放圖片。
 

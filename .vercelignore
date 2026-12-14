@@ -4,7 +4,8 @@
 .agents/
 .github/
 .vscode/
-data/
+# Keep src/data/gameModes.ts in the build. Only root data/ holds local files.
+/data/
 artifacts/
 test-results/
 playwright-report/

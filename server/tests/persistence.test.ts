@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { before, after, test } from 'node:test';
 import type pg from 'pg';
 import { createClient } from '@supabase/supabase-js';
@@ -93,6 +94,24 @@ test('failed request ledger INSERT leaves no orphan aggregate or membership', as
     p_request_id: randomUUID(), p_fingerprint: 'x' });
   assert.equal(result.error?.code, '23503');
   assert.equal(await store.hasActivity(copy.id), false);
+});
+
+test('replaying the room signals migration preserves existing grants and rate limits', async () => {
+  const { host, guest, room, id } = await setup();
+  await join(guest, room.join_code);
+  const device = await observe(await connect(first.base, host, id));
+  const migration = readFileSync(new URL('../../supabase/migrations/20261214052747_private_room_signals.sql', import.meta.url), 'utf8');
+  const read = async () => (await sql.query(`select l.expires_at, a.hits
+    from public.room_listeners l cross join xmas_private.attempts a
+    where l.auth_id = $1 and l.activity_id = $2 and a.player_id = $3 and a.action = 'join'`, [device, id, guest.id])).rows;
+  await sql.query('begin');
+  try {
+    const before = await read();
+    assert.equal(before.length, 1);
+    await sql.query(migration);
+    assert.deepEqual(await read(), before);
+    assert.equal((await sql.query(`select 1 from pg_trigger where tgrelid = 'public.activities'::regclass and tgname = 'signal_room'`)).rowCount, 1);
+  } finally { await sql.query('rollback'); }
 });
 
 test('cross-process commits reach a private Supabase channel without exposing raw aggregates', async () => {
