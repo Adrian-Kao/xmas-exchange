@@ -1,6 +1,6 @@
 import type { ForestRoom, RoomEntry, RoomList, RoomState, ProjectorState } from '../types/room.types';
 import { dto, rpc, type Json } from './api';
-export interface CreateRoomInput { p_name:string; p_mode:string; p_max_players:number; p_request_id:string; p_nickname?:string; p_budget_min?:number; p_budget_max?:number; p_currency?:string; p_settings?:Json; p_join_deadline?:string; p_wish_deadline?:string; p_exchange_at?:string }
+export interface CreateRoomInput { p_name:string; p_mode:string; p_max_players?:number; p_request_id:string; p_nickname?:string; p_budget_min?:number; p_budget_max?:number; p_currency?:string; p_settings?:Json; p_join_deadline?:string; p_wish_deadline?:string; p_exchange_at?:string }
 export const roomService = {
   create:(input:CreateRoomInput)=>dto<RoomEntry>(rpc('create_room',{...input})),
   join:(code:string,nickname:string)=>dto<RoomEntry>(rpc('join_room',{p_join_code:code.trim().toUpperCase(),p_nickname:nickname})),

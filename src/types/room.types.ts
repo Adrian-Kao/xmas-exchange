@@ -4,7 +4,7 @@ export type RoomStatus = 'waiting'|'collecting'|'drawing'|'assigned'|'preparing'
 export interface Member { id: string; nickname: string; role: 'host'|'member'; is_ready: boolean }
 export interface Progress { wish_submitted_at: string|null; assignment_viewed_at: string|null; guess_submitted_at: string|null; gift_ready_at: string|null; exchanged_at: string|null; reveal_viewed_at: string|null }
 export interface Room {
-  id: string; name: string; game_mode: GameModeId; status: RoomStatus; max_players: number;
+  id: string; name: string; game_mode: GameModeId; status: RoomStatus; max_players: number|null;
   budget_min: number|null; budget_max: number|null; currency: string;
   settings: { exclude_own_gifts?: boolean; max_items_per_member?: number; allow_sender_guess?: boolean; max_emojis?: number; allow_hint?: boolean; require_preferences?: boolean; heaven_budget_max?: number; hell_budget_max?: number };
   join_code: string|null; revision: number; join_deadline: string|null; wish_deadline: string|null; exchange_at: string|null;

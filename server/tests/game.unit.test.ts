@@ -70,3 +70,23 @@ test('開箱以台灣日期為準，過期可另訂日期，跨午夜不會重�
   assert.equal(game.beginExchange(tx).reveal_stage?.cursor, 1);
   assert.throws(() => game.rescheduleExchange(tx,{p_expected_revision:tx.a.revision,p_exchange_at:tx.now}), /INVALID_PHASE/);
 });
+
+test('新房間不設人數上限：超過 8 人仍可加入與配對，舊房間保留原上限', () => {
+  const host = { id: randomUUID(), display_name: 'host' }, now = new Date().toISOString();
+  const { input } = game.parseCreate({ p_name: 'big', p_mode: 'keyword', p_request_id: randomUUID() });
+  assert.equal(input.max_players, null);
+  const a = game.newActivity(host, input, 'ABCDEFGH', now);
+  for (let i = 0; i < 30; i++) {
+    const player = { id: randomUUID(), display_name: `p${i}` };
+    game.joinActivity({ player, a, now, getStrokes: () => ({ version: 1, strokes: [] }), setStrokes: () => {} }, `p${i}`);
+  }
+  assert.equal(a.members.length, 31);
+  const tx: game.Tx = { player: host, a, now, getStrokes: () => ({ version: 1, strokes: [] }), setStrokes: () => {} };
+  game.lockRoom(tx, {});
+  assert.equal(a.status, 'collecting');
+  assert.equal(game.roomState(tx).room.max_players, null);
+
+  const capped = activity('keyword', 2);
+  assert.equal(capped.a.max_players, 2);
+  assert.throws(() => game.joinActivity({ ...capped, player: { id: randomUUID(), display_name: 'late' } }, 'late'), { code: 'ROOM_FULL' });
+});

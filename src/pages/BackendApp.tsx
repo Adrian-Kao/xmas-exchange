@@ -44,7 +44,7 @@ function CreateRoom(){
     const data=new FormData(e.currentTarget),nickname=String(data.get('nickname')).trim();const session=await authService.ensureGuest(nickname);
     const settings=mode==='heaven-hell'?{exclude_own_gifts:data.get('excludeOwn')==='on'}:mode==='anonymous-wishlist'?{max_items_per_member:Number(data.get('maxItems'))}:mode==='secret-santa'?{require_preferences:data.get('requirePreferences')==='on'}:mode==='emoji'?{max_emojis:5,allow_hint:true}:{};
     const date=(key:string)=>data.get(key)?new Date(String(data.get(key))).toISOString():undefined;
-    const values={p_nickname:nickname,p_name:String(data.get('name')).trim(),p_mode:mode,p_max_players:Number(data.get('maxPlayers')),p_currency:'TWD',p_settings:json(settings),...(data.get('budgetMin')?{p_budget_min:Number(data.get('budgetMin'))}:{}),...(data.get('budgetMax')?{p_budget_max:Number(data.get('budgetMax'))}:{}),...(date('joinDeadline')?{p_join_deadline:date('joinDeadline')}:{}),...(date('wishDeadline')?{p_wish_deadline:date('wishDeadline')}:{}),p_exchange_at:exchangeStart(String(data.get('exchangeAt')))};
+    const values={p_nickname:nickname,p_name:String(data.get('name')).trim(),p_mode:mode,p_currency:'TWD',p_settings:json(settings),...(data.get('budgetMin')?{p_budget_min:Number(data.get('budgetMin'))}:{}),...(data.get('budgetMax')?{p_budget_max:Number(data.get('budgetMax'))}:{}),...(date('joinDeadline')?{p_join_deadline:date('joinDeadline')}:{}),...(date('wishDeadline')?{p_wish_deadline:date('wishDeadline')}:{}),p_exchange_at:exchangeStart(String(data.get('exchangeAt')))};
     const fingerprint=JSON.stringify(values),key=`giftexchange:create:${session.player_id}`;let request={fingerprint,id:crypto.randomUUID()};
     try{const previous=JSON.parse(localStorage.getItem(key)||'null');if(previous?.fingerprint===fingerprint&&typeof previous.id==='string')request=previous;}catch{/* invalid local draft */}
     localStorage.setItem(key,JSON.stringify(request));const room=await roomService.create({...values,p_request_id:request.id} as CreateRoomInput);localStorage.removeItem(key);navigate(`/room/${room.room_id}`);
@@ -56,7 +56,7 @@ function CreateRoom(){
     <div className="chosen-workshop"><ToyPhoto mode={mode}/><h2>{workshops[mode].name}</h2>
       <button className="text-button" type="button" onClick={()=>setStep(1)}>更換玩法</button></div>
     <div className="be-grid"><label>你的暱稱<input name="nickname" required maxLength={50} autoComplete="nickname" placeholder="朋友認得的名字"/></label><label>聖誕樹名稱<input name="name" required maxLength={100} placeholder="例如 大學同學的聖誕樹"/></label></div>
-    <div className="be-grid"><label>人數上限<input name="maxPlayers" type="number" min={2} max={50} defaultValue={8} required/></label><label>最低預算（TWD）<input name="budgetMin" type="number" min={0} step=".01"/></label><label>最高預算（TWD）<input name="budgetMax" type="number" min={0} step=".01"/></label></div>
+    <div className="be-grid"><label>最低預算（TWD）<input name="budgetMin" type="number" min={0} step=".01"/></label><label>最高預算（TWD）<input name="budgetMax" type="number" min={0} step=".01"/></label></div>
     <label>開箱日期（台灣時間）<input type="date" name="exchangeAt" min={exchangeDay()} defaultValue={exchangeDay()} required/></label>
     <p className="be-muted">當天由房主開始開箱，依序叫出送禮人。</p>
     <details className="schedule-details"><summary>設定截止時間（選填）</summary><div className="be-grid"><label>加入截止（選填）<input name="joinDeadline" type="datetime-local"/></label><label>願望截止（選填）<input name="wishDeadline" type="datetime-local"/></label></div></details>

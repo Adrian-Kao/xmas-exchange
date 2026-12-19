@@ -93,9 +93,17 @@ export function settings(mode: GameMode, data: unknown): Settings {
   return { ...SETTING_DEFAULTS[mode], ...(data as Settings) };
 }
 
+/** 房間不設人數上限時的系統安全上限。 */
+export const ROOM_HARD_CAP = 200;
+
+/** 人數上限：未提供或 null 表示不限。 */
+export function maxPlayers(value: unknown): number | null {
+  return value === undefined || value === null ? null : int(value, 2, ROOM_HARD_CAP);
+}
+
 /** 隨機排列；excludeSelf 時保證沒有人排到自己原本的位置。 */
 export function permutation<T>(ids: T[], excludeSelf = true): T[] {
-  if (ids.length < 2 || ids.length > 50) fail('VALIDATION_FAILED');
+  if (ids.length < 2 || ids.length > ROOM_HARD_CAP) fail('VALIDATION_FAILED');
   for (let attempt = 0; attempt < 10000; attempt++) {
     const a = [...ids];
     for (let i = a.length - 1; i > 0; i--) {

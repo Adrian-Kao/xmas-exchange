@@ -22,8 +22,8 @@ import { WishEditor } from '../components/backend/WishEditor';
 type Action=(task:()=>Promise<unknown>)=>Promise<void>;
 function RoomSettings({state,run}:{state:RoomState;run:Action}){
  const[snapshot,setSnapshot]=useState(state.room),[open,setOpen]=useState(false);
- async function save(e:FormEvent<HTMLFormElement>){e.preventDefault();const d=new FormData(e.currentTarget);await run(()=>roomService.update({p_room_id:snapshot.id,p_expected_revision:snapshot.revision,p_patch:json({name:d.get('name'),exchange_at:exchangeStart(String(d.get('date'))),max_players:Number(d.get('max')),budget_min:d.get('min')?Number(d.get('min')):null,budget_max:d.get('maxBudget')?Number(d.get('maxBudget')):null})}));}
- return <><button className="text-button" onClick={()=>{setSnapshot(state.room);setOpen(!open);}}>房間設定</button>{open&&<form className="be-product" onSubmit={save}><label>聖誕樹名稱<input name="name" defaultValue={snapshot.name} maxLength={100} required/></label><div className="be-grid"><label>人數上限<input type="number" name="max" min={state.members.length} max={50} defaultValue={snapshot.max_players}/></label><label>開箱日期（台灣時間）<input type="date" name="date" min={exchangeDay()} defaultValue={snapshot.exchange_at?exchangeDay(snapshot.exchange_at):exchangeDay()} required/></label><label>最低預算<input type="number" name="min" min={0} step=".01" defaultValue={snapshot.budget_min??''}/></label><label>最高預算<input type="number" name="maxBudget" min={0} step=".01" defaultValue={snapshot.budget_max??''}/></label></div><p className="be-muted">樹名會顯示在每位成員的聖誕樹林中。</p><button className="button">儲存設定</button></form>}</>;
+ async function save(e:FormEvent<HTMLFormElement>){e.preventDefault();const d=new FormData(e.currentTarget);await run(()=>roomService.update({p_room_id:snapshot.id,p_expected_revision:snapshot.revision,p_patch:json({name:d.get('name'),exchange_at:exchangeStart(String(d.get('date'))),budget_min:d.get('min')?Number(d.get('min')):null,budget_max:d.get('maxBudget')?Number(d.get('maxBudget')):null})}));}
+ return <><button className="text-button" onClick={()=>{setSnapshot(state.room);setOpen(!open);}}>房間設定</button>{open&&<form className="be-product" onSubmit={save}><label>聖誕樹名稱<input name="name" defaultValue={snapshot.name} maxLength={100} required/></label><div className="be-grid"><label>開箱日期（台灣時間）<input type="date" name="date" min={exchangeDay()} defaultValue={snapshot.exchange_at?exchangeDay(snapshot.exchange_at):exchangeDay()} required/></label><label>最低預算<input type="number" name="min" min={0} step=".01" defaultValue={snapshot.budget_min??''}/></label><label>最高預算<input type="number" name="maxBudget" min={0} step=".01" defaultValue={snapshot.budget_max??''}/></label></div><p className="be-muted">樹名會顯示在每位成員的聖誕樹林中。</p><button className="button">儲存設定</button></form>}</>;
 }
 function HistoryPanel({state}:{state:RoomState}){
  const[history,setHistory]=useState<RoomHistory|null>(null),[error,setError]=useState<Error|null>(null);
@@ -75,7 +75,7 @@ function OpeningDay({state,run,busy}:{state:RoomState;run:Action;busy:boolean}) 
 function Lobby({state,run}:{state:RoomState;run:Action}) {
   const {room,members,my_member:me} = state;
   const host = me.role === 'host';
-  const under = members.length < room.max_players;
+  const under = room.max_players !== null && members.length < room.max_players;
   return <>
     <div className={'village-lobby '+(host?'with-invite':'')}>
       <VillageTree members={members} me={me.id}/>
@@ -124,7 +124,7 @@ function PlayerRoom({roomId,userId}:{roomId:string;userId:string}){
    <section className="be-card room-intro">
      <p className="be-eyebrow">{getMode(r.game_mode).title} · {phaseNames[r.status]}</p>
      <h1>{r.name}</h1>
-     <p>你是 {me.nickname}{host?'（房主）':''} · {live?'即時同步中':loadError||!navigator.onLine?'重新連線中…':'定期同步中'} · {progress.member_count}／{r.max_players} 人</p>
+     <p>你是 {me.nickname}{host?'（房主）':''} · {live?'即時同步中':loadError||!navigator.onLine?'重新連線中…':'定期同步中'} · {progress.member_count}{r.max_players!==null?'／'+r.max_players:''} 人</p>
      {!stage && (r.budget_min!==null || r.budget_max!==null) && <p>預算 {r.currency} {r.budget_min??0}–{r.budget_max??'不限'}</p>}
      {!receiving && !stage && r.exchange_at && <p>開箱日期 {exchangeDay(r.exchange_at)}（台灣時間）</p>}
      {loadError && <ErrorMessage error={loadError}/>}

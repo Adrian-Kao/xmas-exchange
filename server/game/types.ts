@@ -104,7 +104,8 @@ export interface Activity {
   name: string;
   game_mode: GameMode;
   status: RoomStatus;
-  max_players: number;
+  /** null＝不限人數（仍受 ROOM_HARD_CAP 保護）；舊房間保留原本的上限。 */
+  max_players: number | null;
   budget_min: number | null;
   budget_max: number | null;
   currency: string;

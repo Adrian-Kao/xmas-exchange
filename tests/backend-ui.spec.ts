@@ -18,7 +18,7 @@ test('workshop preview, deep links and back navigation keep room settings',{tag:
   await expect(page.locator('input[name=exchangeAt]')).toHaveAttribute('required','');
 });
 async function person(browser:Browser,mobile=false){const context=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1280,height:900},hasTouch:mobile,isMobile:mobile});const page=await context.newPage();page.on('dialog',dialog=>void dialog.accept());return{context,page};}
-async function create(page:Page,mode:string,max=2,preferences=false,maxItems=1){await page.goto('/create');await page.locator('label.workshop-option').filter({has:page.locator('input[value="'+mode+'"]')}).click();await page.getByRole('button',{name:'下一步：設定房間'}).click();await page.getByLabel('你的暱稱').fill('房主小松');await page.getByLabel('聖誕樹名稱').fill(`瀏覽器驗收 ${mode}`);await page.getByLabel('人數上限').fill(String(max));if(preferences)await page.getByLabel('配對前先收集偏好').check();if(mode==='anonymous-wishlist')await page.getByLabel('每人商品數量上限').selectOption(String(maxItems));await page.getByRole('checkbox',{name:/我了解/}).check();await page.getByRole('button',{name:'建立房間',exact:true}).click();await expect(page.locator('.be-code')).toBeVisible();return (await page.locator('.be-code').textContent())!;}
+async function create(page:Page,mode:string,preferences=false,maxItems=1){await page.goto('/create');await page.locator('label.workshop-option').filter({has:page.locator('input[value="'+mode+'"]')}).click();await page.getByRole('button',{name:'下一步：設定房間'}).click();await page.getByLabel('你的暱稱').fill('房主小松');await page.getByLabel('聖誕樹名稱').fill(`瀏覽器驗收 ${mode}`);if(preferences)await page.getByLabel('配對前先收集偏好').check();if(mode==='anonymous-wishlist')await page.getByLabel('每人商品數量上限').selectOption(String(maxItems));await page.getByRole('checkbox',{name:/我了解/}).check();await page.getByRole('button',{name:'建立房間',exact:true}).click();await expect(page.locator('.be-code')).toBeVisible();return (await page.locator('.be-code').textContent())!;}
 async function join(page:Page,code:string,name:string){await page.goto(`/join/${code}`);await page.getByLabel('你的暱稱').fill(name);await page.getByRole('button',{name:'加入房間',exact:true}).click();await expect(page.locator('.tree-members')).toContainText(name);}
 async function draw(page:Page,touch=false,offset=0){const canvas=page.locator('canvas.be-canvas');await canvas.scrollIntoViewIfNeeded();const box=(await canvas.boundingBox())!;const x=box.x+box.width*.2,y=box.y+box.height*(.25+offset),endX=box.x+box.width*.65,endY=box.y+box.height*(.65+offset);
  if(touch){const cdp=await page.context().newCDPSession(page);await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});for(let i=1;i<=8;i++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+(endX-x)*i/8,y:y+(endY-y)*i/8}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();}
@@ -161,7 +161,7 @@ test('all 50 members can be seen by turning a full tree on a small screen',async
   const {page,context}=await person(browser,true);
   try {
     await page.emulateMedia({reducedMotion:'reduce'});
-    const code=await create(page,'secret-santa',50);
+    const code=await create(page,'secret-santa');
     const api='http://127.0.0.1:2568/api/';
     for(let i=1;i<50;i++){
       const nickname='小夥伴'+i;
@@ -231,7 +231,7 @@ test('three browsers receive private letters and see one giver and one clue at a
  const host=await person(browser),b=await person(browser,true),c=await person(browser);
  const pages=[host.page,b.page,c.page], names=['房主小松','小雪','小鹿'];
  try{
-  const code=await create(host.page,'keyword',3);
+  const code=await create(host.page,'keyword');
   await join(b.page,code,names[1]);
   await join(c.page,code,names[2]);
   await expect(host.page.locator('.ornament')).toHaveCount(3);
@@ -501,7 +501,7 @@ test('identity code restores the same player and events in a fresh browser',asyn
 });
 for(const mode of['zhuyin','emoji','secret-santa'])test(`${mode} real forms, private clues, submission and reveal`,async({browser})=>{
  const host=await person(browser),member=await person(browser);try{
-  const code=await create(host.page,mode,2,mode==='secret-santa');await join(member.page,code,'另一位朋友');await host.page.getByRole('button',{name:'鎖定名單並開始'}).click();
+  const code=await create(host.page,mode,mode==='secret-santa');await join(member.page,code,'另一位朋友');await host.page.getByRole('button',{name:'鎖定名單並開始'}).click();
   for(const p of [host.page,member.page]){
    await expect(p.getByRole('heading',{name:'寫下我的線索'})).toBeVisible();
    if(mode==='secret-santa'){await p.getByLabel('興趣（以逗號分隔）').fill('閱讀，手作');await p.getByLabel('補充說明').fill('只給指定送禮者的偏好');}
@@ -532,7 +532,7 @@ test('anonymous-wishlist opens whole product cards in new tabs and never reveals
  const host=await person(browser),member=await person(browser,true);
  try{
    const h=host.page,p=member.page;
-   const code=await create(h,'anonymous-wishlist',2,false,2);
+   const code=await create(h,'anonymous-wishlist',false,2);
    await join(p,code,'小雪');
    await button(h,'鎖定名單並開始').click();
    const urls=['https://example.com/products/cup?color=green&size=M','https://example.com/products/gloves'];

@@ -9,7 +9,7 @@ import {
   type StrokeDocument, type WishRecord, type WishlistItemRecord,
 } from './types.ts';
 import {
-  field, int, isAllHan, isObject, keys, money, permutation, settings, textArray, textValue, timestamp,
+  field, isAllHan, isObject, keys, maxPlayers, money, permutation, ROOM_HARD_CAP, settings, textArray, textValue, timestamp,
   uuid, validEmoji, validateStrokes, zhuyinInitials, type Json,
 } from './validate.ts';
 
@@ -59,7 +59,7 @@ export function newMember(playerId: string, nickname: string, role: 'host' | 'me
 // ---------- 建立活動 ----------
 
 export interface CreateInput {
-  name: string; mode: GameMode; max_players: number; budget_min: number | null; budget_max: number | null; currency: string;
+  name: string; mode: GameMode; max_players: number | null; budget_min: number | null; budget_max: number | null; currency: string;
   settings: Activity['settings']; join_deadline: string | null; wish_deadline: string | null; exchange_at: string | null; nickname: string | null;
 }
 
@@ -71,7 +71,7 @@ export function parseCreate(args: Json): { input: CreateInput; requestId: string
   const currency = args.p_currency ?? 'TWD';
   if (typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)) fail('VALIDATION_FAILED');
   const input: CreateInput = {
-    name: textValue(args.p_name, 1, 100)!, mode, max_players: int(args.p_max_players, 2, 50),
+    name: textValue(args.p_name, 1, 100)!, mode, max_players: maxPlayers(args.p_max_players),
     budget_min: money(args.p_budget_min), budget_max: money(args.p_budget_max), currency,
     settings: settings(mode, args.p_settings ?? {}),
     join_deadline: timestamp(args.p_join_deadline), wish_deadline: timestamp(args.p_wish_deadline), exchange_at: timestamp(args.p_exchange_at), nickname,
@@ -101,7 +101,7 @@ export function joinActivity(tx: Tx, nicknameRaw: unknown) {
   const existing = a.members.find(m => m.player_id === tx.player.id);
   if (existing?.status === 'active') return { room_id: a.id, my_member_id: existing.id };
   if (existing?.status === 'removed' || a.status !== 'waiting' || (a.join_deadline && Date.parse(a.join_deadline) < Date.parse(tx.now))) fail('ROOM_UNAVAILABLE');
-  if (activeMembers(a).length >= a.max_players) fail('ROOM_FULL');
+  if (activeMembers(a).length >= (a.max_players ?? ROOM_HARD_CAP)) fail('ROOM_FULL');
   const nickname = textValue(nicknameRaw, 1, 50)!;
   let m: MemberRecord;
   if (existing) {
@@ -153,7 +153,7 @@ export function updateRoomSettings(tx: Tx, args: Json) {
   a.settings = settings(mode, patch.settings ?? (mode !== a.game_mode ? {} : a.settings));
   a.game_mode = mode;
   if ('name' in patch) a.name = textValue(patch.name, 1, 100)!;
-  if ('max_players' in patch) a.max_players = int(patch.max_players, 2, 50);
+  if ('max_players' in patch) a.max_players = maxPlayers(patch.max_players);
   if ('budget_min' in patch) a.budget_min = money(patch.budget_min);
   if ('budget_max' in patch) a.budget_max = money(patch.budget_max);
   if ('currency' in patch) { if (typeof patch.currency !== 'string' || !/^[A-Z]{3}$/.test(patch.currency)) fail('VALIDATION_FAILED'); a.currency = patch.currency; }
@@ -164,7 +164,7 @@ export function updateRoomSettings(tx: Tx, args: Json) {
     if (!date || exchangeDay(date) < exchangeDay(tx.now)) fail('VALIDATION_FAILED');
     a.exchange_at = date;
   }
-  if (a.max_players < activeMembers(a).length || (a.join_deadline && a.wish_deadline && a.join_deadline > a.wish_deadline)) fail('VALIDATION_FAILED');
+  if ((a.max_players !== null && a.max_players < activeMembers(a).length) || (a.join_deadline && a.wish_deadline && a.join_deadline > a.wish_deadline)) fail('VALIDATION_FAILED');
   if (a.budget_min !== null && a.budget_max !== null && a.budget_min > a.budget_max) fail('VALIDATION_FAILED');
   bump(tx, m, 'settings_updated');
   return roomState(tx);
@@ -218,7 +218,7 @@ export function lockRoom(tx: Tx, args: Json) {
   if (a.locked_at) return roomState(tx);
   if (a.status !== 'waiting') fail('INVALID_PHASE');
   const ids = activeMembers(a).map(x => x.id).sort();
-  if (ids.length < 2 || (ids.length < a.max_players && args.p_confirm_under_capacity !== true)) fail('VALIDATION_FAILED');
+  if (ids.length < 2 || (a.max_players !== null && ids.length < a.max_players && args.p_confirm_under_capacity !== true)) fail('VALIDATION_FAILED');
   a.locked_at = tx.now;
   if (a.game_mode === 'heaven-hell') {
     for (const type of ['heaven', 'hell'] as GiftType[]) {
