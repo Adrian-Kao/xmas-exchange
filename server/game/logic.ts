@@ -179,7 +179,9 @@ export function extendWishDeadline(tx: Tx, args: Json) {
   const a = tx.a, m = member(tx, true);
   if (a.status !== 'collecting') fail('INVALID_PHASE');
   const next = timestamp(args.p_new_deadline);
-  if (!next || next <= tx.now || (a.wish_deadline && next <= a.wish_deadline)) fail('VALIDATION_FAILED');
+  // The host may move the deadline either way, as long as it is still ahead.
+  if (!next || next <= tx.now) fail('VALIDATION_FAILED');
+  if (next === a.wish_deadline) return roomState(tx);
   a.wish_deadline = next;
   bump(tx, m, 'deadline_extended');
   return roomState(tx);

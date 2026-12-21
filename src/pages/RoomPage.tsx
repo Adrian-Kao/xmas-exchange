@@ -54,6 +54,36 @@ function RoomSettings({state,busy,run}:{state:RoomState;busy:boolean;run:Action}
     </fieldset></form>}
   </>;
 }
+// datetime-local works in the device's own time zone, without an offset.
+function localInput(iso:string){
+  const d=new Date(iso);
+  return new Date(d.getTime()-d.getTimezoneOffset()*60_000).toISOString().slice(0,16);
+}
+function WishDeadline({roomId,deadline,refresh}:{roomId:string;deadline:string;refresh:()=>Promise<void>}){
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[saved,setSaved]=useState('');
+  async function save(e:FormEvent<HTMLFormElement>){
+    e.preventDefault();
+    const next=new Date(String(new FormData(e.currentTarget).get('deadline')));
+    setError('');setSaved('');
+    if(!(next.getTime()>Date.now())){setError('截止時間必須晚於現在，請重新選擇。');return;}
+    setBusy(true);
+    try{
+      await roomService.extend(roomId,next.toISOString());
+      await refresh();
+      setSaved(`已更新，線索截止時間為 ${next.toLocaleString('zh-TW')}`);
+    }catch(e){setError(normalizeError(e).message);}
+    finally{setBusy(false);}
+  }
+  return <details><summary>調整線索截止時間</summary>
+    <form onSubmit={save}><fieldset disabled={busy}>
+      <label>新的線索截止時間<input key={deadline} type="datetime-local" name="deadline" defaultValue={localInput(deadline)} required/></label>
+      <p className="be-muted">可以提前或延後。提前後，還沒送出線索的人時間會變短，記得通知大家。</p>
+      {error&&<p className="be-error" role="alert">{error}</p>}
+      {saved&&<p role="status">{saved}</p>}
+      <button className="button">{busy?'更新中…':'更新截止時間'}</button>
+    </fieldset></form>
+  </details>;
+}
 function HistoryPanel({state}:{state:RoomState}){
  const[history,setHistory]=useState<RoomHistory|null>(null),[error,setError]=useState<Error|null>(null);
  useEffect(()=>{let active=true;revealService.history(state.room.id).then(h=>{if(active)setHistory(h);}).catch(e=>{if(active)setError(normalizeError(e));});return()=>{active=false;};},[state.room.id,state.room.revision]);
@@ -164,11 +194,7 @@ function PlayerRoom({roomId,userId}:{roomId:string;userId:string}){
      <section className="be-card"><p>已收到線索 {progress.submitted_count}／{progress.member_count} 人</p>
        {host && <fieldset disabled={busy}>
          <button className="button primary" disabled={progress.submitted_count!==progress.member_count} onClick={()=>void run(()=>roomService.generate(roomId))}>寄出任務信</button>
-         {r.wish_deadline && <details><summary>調整線索截止時間</summary>
-           <form onSubmit={e=>{e.preventDefault();const value=String(new FormData(e.currentTarget).get('deadline'));void run(()=>roomService.extend(roomId,new Date(value).toISOString()));}}>
-             <label>延長線索截止<input type="datetime-local" name="deadline" required/></label>
-             <button className="button">延長截止</button>
-           </form></details>}
+         {r.wish_deadline && <WishDeadline roomId={roomId} deadline={r.wish_deadline} refresh={refresh}/>}
        </fieldset>}
      </section>
    </>}

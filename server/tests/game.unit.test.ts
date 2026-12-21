@@ -111,3 +111,21 @@ test('鎖定後仍可改房間資訊，但不能動玩法規則；開箱後鎖�
   tx.a.status = 'archived';
   assert.throws(() => update({ name: 'x' }), { code: 'INVALID_PHASE' });
 });
+
+test('房主可提前或延後線索截止時間，但不能早於現在，且僅限收集線索階段', () => {
+  const tx = activity('keyword', 2);
+  const at = (hours: number) => new Date(Date.parse(tx.now) + hours * 3600_000).toISOString();
+  const move = (p_new_deadline: unknown) => game.extendWishDeadline(tx, { p_new_deadline }).room.wish_deadline;
+  assert.throws(() => move(at(1)), { code: 'INVALID_PHASE' });
+  tx.a.wish_deadline = at(48);
+  game.lockRoom(tx, {});
+  assert.equal(move(at(72)), at(72));
+  assert.equal(move(at(2)), at(2));
+  const revision = tx.a.revision;
+  assert.equal(move(at(2)), at(2));
+  assert.equal(tx.a.revision, revision);
+  for (const bad of [at(-1), tx.now, null, 'nope']) assert.throws(() => move(bad), { code: 'VALIDATION_FAILED' });
+  assert.equal(tx.a.wish_deadline, at(2));
+  const guest = tx.a.members.find(m => m.role !== 'host')!;
+  assert.throws(() => game.extendWishDeadline({ ...tx, player: { id: guest.player_id, display_name: 'guest' } }, { p_new_deadline: at(5) }), { code: 'HOST_ONLY' });
+});
