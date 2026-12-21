@@ -20,10 +20,39 @@ import { ErrorMessage } from '../components/backend/Feedback';
 import { WishEditor } from '../components/backend/WishEditor';
 
 type Action=(task:()=>Promise<unknown>)=>Promise<void>;
-function RoomSettings({state,run}:{state:RoomState;run:Action}){
- const[snapshot,setSnapshot]=useState(state.room),[open,setOpen]=useState(false);
- async function save(e:FormEvent<HTMLFormElement>){e.preventDefault();const d=new FormData(e.currentTarget);await run(()=>roomService.update({p_room_id:snapshot.id,p_expected_revision:snapshot.revision,p_patch:json({name:d.get('name'),exchange_at:exchangeStart(String(d.get('date'))),budget_min:d.get('min')?Number(d.get('min')):null,budget_max:d.get('maxBudget')?Number(d.get('maxBudget')):null})}));}
- return <><button className="text-button" onClick={()=>{setSnapshot(state.room);setOpen(!open);}}>房間設定</button>{open&&<form className="be-product" onSubmit={save}><label>聖誕樹名稱<input name="name" defaultValue={snapshot.name} maxLength={100} required/></label><div className="be-grid"><label>開箱日期（台灣時間）<input type="date" name="date" min={exchangeDay()} defaultValue={snapshot.exchange_at?exchangeDay(snapshot.exchange_at):exchangeDay()} required/></label><label>最低預算<input type="number" name="min" min={0} step=".01" defaultValue={snapshot.budget_min??''}/></label><label>最高預算<input type="number" name="maxBudget" min={0} step=".01" defaultValue={snapshot.budget_max??''}/></label></div><p className="be-muted">樹名會顯示在每位成員的聖誕樹林中。</p><button className="button">儲存設定</button></form>}</>;
+function RoomSettings({state,busy,run}:{state:RoomState;busy:boolean;run:Action}){
+  const [snapshot,setSnapshot]=useState(state.room),[open,setOpen]=useState(false);
+  const day=snapshot.exchange_at?exchangeDay(snapshot.exchange_at):'',today=exchangeDay();
+  // Once the calls begin, the opening date is history.
+  const dateOpen=!state.reveal_stage&&state.room.status!=='completed';
+  async function save(e:FormEvent<HTMLFormElement>){
+    e.preventDefault();
+    const d=new FormData(e.currentTarget),amount=(key:string)=>d.get(key)?Number(d.get(key)):null;
+    const next={name:String(d.get('name')).trim(),budget_min:amount('min'),budget_max:amount('maxBudget')};
+    // Send only what the host changed, so wishes or draws arriving meanwhile do not block saving.
+    const patch:Record<string,string|number|null>={};
+    for(const key of ['name','budget_min','budget_max'] as const) if(next[key]!==snapshot[key]) patch[key]=next[key];
+    const date=String(d.get('date')||'');
+    if(dateOpen&&date&&date!==day) patch.exchange_at=exchangeStart(date);
+    if(!Object.keys(patch).length){setOpen(false);return;}
+    await run(async()=>{
+      await roomService.update({p_room_id:snapshot.id,p_expected_revision:state.room.revision,p_patch:json(patch)});
+      setOpen(false);
+    });
+  }
+  return <>
+    <button className="text-button" aria-expanded={open} disabled={busy} onClick={()=>{setSnapshot(state.room);setOpen(!open);}}>房間設定</button>
+    {open&&<form className="be-product" onSubmit={save}><fieldset disabled={busy}>
+      <label>聖誕樹名稱<input name="name" defaultValue={snapshot.name} maxLength={100} required/></label>
+      <div className="be-grid">
+        {dateOpen&&<label>開箱日期（台灣時間）<input type="date" name="date" min={day&&day<today?day:today} defaultValue={day||today} required/></label>}
+        <label>最低預算<input type="number" name="min" min={0} step=".01" defaultValue={snapshot.budget_min??''}/></label>
+        <label>最高預算<input type="number" name="maxBudget" min={0} step=".01" defaultValue={snapshot.budget_max??''}/></label>
+      </div>
+      <p className="be-muted">樹名會顯示在每位成員的聖誕樹林中。{!dateOpen&&'已開始開箱，日期不能再更改。'}</p>
+      <button className="button">儲存設定</button>
+    </fieldset></form>}
+  </>;
 }
 function HistoryPanel({state}:{state:RoomState}){
  const[history,setHistory]=useState<RoomHistory|null>(null),[error,setError]=useState<Error|null>(null);
@@ -94,7 +123,6 @@ function Lobby({state,run}:{state:RoomState;run:Action}) {
     }}>鎖定名單並開始</button> : <button className="text-button" onClick={()=>{
       if(confirm('離開這場尚未開始的活動？')) void run(async()=>{await roomService.leave(room.id);navigate('/events');});
     }}>離開房間</button>}</div>
-    {host && <RoomSettings state={state} run={run}/>}
   </>;
 }
 
@@ -153,6 +181,7 @@ function PlayerRoom({roomId,userId}:{roomId:string;userId:string}){
    {stage && <RevealStage mode={r.game_mode} roomId={roomId} stage={stage} busy={busy}
      onNext={host?()=>void run(()=>revealService.advance(roomId,stage.cursor)):undefined}/>}
    {!ongoing && <HistoryPanel state={state}/>}
+   {host && !['cancelled','archived'].includes(r.status) && <RoomSettings state={state} busy={busy} run={run}/>}
    {host && ongoing && <button className="text-button be-danger" disabled={busy} onClick={()=>{
      if(confirm('取消活動並關閉開箱畫面？')) void run(()=>roomService.cancel(roomId));
    }}>取消活動</button>}

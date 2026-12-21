@@ -366,6 +366,10 @@ test('return selects only active rooms and a future opening day is locked',async
    await expect(member.page.getByRole('heading',{name:'北極星樹'})).toBeVisible();
    await button(host.page,'鎖定名單並開始').click();
    await expect(button(host.page,'開始開箱')).toBeDisabled();
+   await button(host.page,'房間設定').click();
+   await host.page.getByLabel('聖誕樹名稱').fill('鎖定後的樹');
+   await button(host.page,'儲存設定').click();
+   await expect(member.page.getByRole('heading',{name:'鎖定後的樹'})).toBeVisible();
    await openLetter(member.page);
    await expect(button(member.page,'開始開箱')).toHaveCount(0);
  }finally{await host.context.close();await member.context.close();}

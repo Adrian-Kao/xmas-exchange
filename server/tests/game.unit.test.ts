@@ -90,3 +90,24 @@ test('新房間不設人數上限：超過 8 人仍可加入與配對，舊房�
   assert.equal(capped.a.max_players, 2);
   assert.throws(() => game.joinActivity({ ...capped, player: { id: randomUUID(), display_name: 'late' } }, 'late'), { code: 'ROOM_FULL' });
 });
+
+test('鎖定後仍可改房間資訊，但不能動玩法規則；開箱後鎖日期，封存後唯讀', () => {
+  const tx = activity('secret-santa', 2);
+  const update = (p_patch: Record<string, unknown>) => game.updateRoomSettings(tx, { p_expected_revision: tx.a.revision, p_patch });
+  game.lockRoom(tx, {});
+  const pairs = structuredClone(tx.a.assignments);
+  const later = new Date(Date.parse(tx.now) + 3 * 86400_000).toISOString();
+  const room = update({ name: '新樹名', budget_min: 100, budget_max: 500, exchange_at: later }).room;
+  assert.deepEqual([room.name, room.budget_min, room.budget_max, room.exchange_at, room.status], ['新樹名', 100, 500, later, 'assigned']);
+  assert.deepEqual(tx.a.assignments, pairs);
+  for (const patch of [{ game_mode: 'emoji' }, { settings: {} }, { max_players: 9 }, { join_deadline: null }, { wish_deadline: null }])
+    assert.throws(() => update(patch), { code: 'INVALID_PHASE' });
+  update({ exchange_at: tx.now });
+  game.beginExchange(tx);
+  assert.throws(() => update({ exchange_at: later }), { code: 'INVALID_PHASE' });
+  assert.equal(update({ name: '開箱中' }).room.name, '開箱中');
+  tx.a.status = 'completed';
+  assert.equal(update({ budget_max: 800 }).room.budget_max, 800);
+  tx.a.status = 'archived';
+  assert.throws(() => update({ name: 'x' }), { code: 'INVALID_PHASE' });
+});

@@ -142,12 +142,17 @@ export function roomState(tx: Tx) {
   };
 }
 
+// Room information stays editable until the room is closed. Rules that shaped the roster or draw do not.
+const INFO_KEYS = ['name', 'budget_min', 'budget_max', 'currency', 'exchange_at'];
+
 export function updateRoomSettings(tx: Tx, args: Json) {
   const a = tx.a, m = member(tx, true);
-  if (a.status !== 'waiting') fail('INVALID_PHASE');
+  if (['cancelled', 'archived'].includes(a.status)) fail('INVALID_PHASE');
   if (a.revision !== args.p_expected_revision) fail('REVISION_CONFLICT');
   const patch = args.p_patch;
   keys(patch, ['name', 'game_mode', 'max_players', 'budget_min', 'budget_max', 'currency', 'settings', 'join_deadline', 'wish_deadline', 'exchange_at']);
+  if (a.status !== 'waiting' && Object.keys(patch).some(key => !INFO_KEYS.includes(key))) fail('INVALID_PHASE');
+  if ('exchange_at' in patch && (a.giver_cursor !== undefined || !isActiveStatus(a.status))) fail('INVALID_PHASE');
   const mode = (patch.game_mode ?? a.game_mode) as GameMode;
   if (!GAME_MODES.includes(mode)) fail('VALIDATION_FAILED');
   a.settings = settings(mode, patch.settings ?? (mode !== a.game_mode ? {} : a.settings));
